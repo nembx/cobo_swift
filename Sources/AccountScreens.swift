@@ -122,6 +122,19 @@ enum LoginNavigation {
         guard trusted(url), let url, ["m.weibo.cn", "weibo.com", "www.weibo.com"].contains(url.host?.lowercased() ?? "") else { return false }
         return url.path.isEmpty || url.path == "/" || url.path.hasPrefix("/u/")
     }
+    enum VerificationAction: Equatable { case open(URL), finish }
+    static func verificationAction(_ link: URL?, from source: URL?) -> VerificationAction? {
+        guard trusted(source), let link, ["sinaweibo", "weibo"].contains(link.scheme?.lowercased() ?? ""),
+              let host = link.host?.lowercased(), link.user == nil, link.password == nil, link.port == nil else { return nil }
+        let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if host == "browser", link.path == "/close" { return .finish }
+        guard link.path.isEmpty || link.path == "/" else { return nil }
+        if host == "verify", items.contains(URLQueryItem(name: "type", value: "close")) { return .finish }
+        guard ["browser", "slidebrowser"].contains(host) else { return nil }
+        let destinations = items.filter { $0.name == "url" }
+        guard destinations.count == 1, let value = destinations.first?.value, let target = URL(string: value), trusted(target) else { return nil }
+        return .open(target)
+    }
 }
 
 struct LoginWebView: UIViewRepresentable {
@@ -144,36 +157,69 @@ struct LoginWebView: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPCookieStoreObserver {
         weak var web: WKWebView?
         private var forwarded = false
+        private var resumedAfterClose = false
         private var lastFingerprint: String?
         let ready: () -> Void
         let failed: (String) -> Void
         init(ready: @escaping () -> Void, failed: @escaping (String) -> Void) { self.ready = ready; self.failed = failed }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard navigationAction.targetFrame?.isMainFrame != false else { decisionHandler(.allow); return }
-            decisionHandler(LoginNavigation.trusted(navigationAction.request.url) ? .allow : .cancel)
+            let url = navigationAction.request.url
+            if let action = LoginNavigation.verificationAction(url, from: navigationAction.sourceFrame.request.url) {
+                decisionHandler(.cancel); handle(action, in: webView); return
+            }
+            if navigationAction.targetFrame?.isMainFrame == false {
+                let isWebFrame = ["https", "http", "about", "data", "blob", "javascript"].contains(url?.scheme?.lowercased() ?? "")
+                decisionHandler(isWebFrame ? .allow : .cancel); return
+            }
+            decisionHandler(LoginNavigation.trusted(url) ? .allow : .cancel)
         }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if navigationAction.targetFrame == nil, LoginNavigation.trusted(navigationAction.request.url) { webView.load(navigationAction.request) }
+            guard navigationAction.targetFrame == nil else { return nil }
+            if LoginNavigation.trusted(navigationAction.request.url) { webView.load(navigationAction.request) }
+            else if let action = LoginNavigation.verificationAction(navigationAction.request.url, from: navigationAction.sourceFrame.request.url) { handle(action, in: webView) }
             return nil
         }
+        private func handle(_ action: LoginNavigation.VerificationAction, in webView: WKWebView) {
+            switch action {
+            case .open(let target): webView.load(URLRequest(url: target))
+            case .finish: checkCookies(resumeAfterClose: true)
+            }
+        }
+        func webViewDidClose(_ webView: WKWebView) { checkCookies(resumeAfterClose: true) }
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { checkCookies() }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard LoginNavigation.landing(webView.url) else { return }
-            if webView.url?.host?.lowercased() != "m.weibo.cn", !forwarded {
+            if LoginNavigation.landing(webView.url), webView.url?.host?.lowercased() != "m.weibo.cn", !forwarded {
                 forwarded = true; webView.load(URLRequest(url: LoginNavigation.mobileHome)); return
             }
             checkCookies()
         }
         func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { checkCookies() }
-        private func checkCookies() {
-            guard let web, web.url?.host == "m.weibo.cn", LoginNavigation.landing(web.url) else { return }
+        private func checkCookies(resumeAfterClose: Bool = false) {
+            guard let web, let source = web.url, LoginNavigation.trusted(source) else { return }
             Task {
                 let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
-                guard self.web === web, web.url?.host == "m.weibo.cn", LoginNavigation.landing(web.url), let fingerprint = Client.sessionFingerprint(cookies), fingerprint != lastFingerprint else { return }
+                guard self.web === web, LoginNavigation.trusted(web.url) else { return }
+                guard let fingerprint = Client.sessionFingerprint(cookies) else {
+                    if resumeAfterClose, !resumedAfterClose, web.url == source, source != LoginNavigation.mobileHome {
+                        resumedAfterClose = true; web.load(URLRequest(url: LoginNavigation.mobileHome))
+                    }
+                    return
+                }
+                guard fingerprint != lastFingerprint else { return }
                 lastFingerprint = fingerprint; ready()
             }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { failed(error.localizedDescription) }
+            reportNavigationFailure(error as NSError)
+        }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            reportNavigationFailure(error as NSError)
+        }
+        private func reportNavigationFailure(_ error: NSError) {
+            let frameLoadInterruptedByPolicyChange = 102
+            if error.domain == "WebKitErrorDomain", error.code == frameLoadInterruptedByPolicyChange { return }
+            if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
+            failed(error.localizedDescription)
         }
     }
 }

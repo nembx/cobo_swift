@@ -128,6 +128,61 @@ final class NativeTests: XCTestCase {
         }
     }
 
+    @MainActor func testLoginDoesNotReportReplacedNavigationAsFailure() {
+        let web = WKWebView(), interrupted = NSError(domain: "WebKitErrorDomain", code: 102, userInfo: [NSLocalizedDescriptionKey: "帧框加载已中断"])
+        var messages: [String] = []
+        let coordinator = LoginWebView.Coordinator(ready: { XCTFail("尚未验证会话") }, failed: { messages.append($0) })
+        coordinator.webView(web, didFailProvisionalNavigation: nil, withError: interrupted)
+        coordinator.webView(web, didFailProvisionalNavigation: nil, withError: URLError(.cancelled))
+        coordinator.webView(web, didFail: nil, withError: interrupted)
+        XCTAssertEqual(messages, [])
+        for error in [URLError(.notConnectedToInternet) as NSError, NSError(domain: NSURLErrorDomain, code: 102), NSError(domain: "WebKitErrorDomain", code: 101), NSError(domain: "Other", code: NSURLErrorCancelled)] {
+            coordinator.webView(web, didFailProvisionalNavigation: nil, withError: error)
+            XCTAssertEqual(messages.last, error.localizedDescription)
+        }
+        let timedOut = URLError(.timedOut)
+        coordinator.webView(web, didFail: nil, withError: timedOut)
+        XCTAssertEqual(messages.last, timedOut.localizedDescription)
+    }
+
+    func testLoginVerificationLinkRequiresTrustedSourceAndSingleTrustedDestination() {
+        let source = LoginNavigation.entry, target = "https://security.weibo.com/captcha/step2"
+        let valid = URL(string: "weibo://browser?url=" + target)
+        XCTAssertEqual(LoginNavigation.verificationAction(valid, from: source), .open(URL(string: target)!))
+        XCTAssertNil(LoginNavigation.verificationAction(valid, from: URL(string: "https://example.org/")))
+        XCTAssertNil(LoginNavigation.verificationAction(valid, from: nil))
+        for link in ["sinaweibo://browser/close", "sinaweibo://verify?type=close"] {
+            XCTAssertEqual(LoginNavigation.verificationAction(URL(string: link), from: source), .finish)
+            XCTAssertNil(LoginNavigation.verificationAction(URL(string: link), from: nil))
+        }
+        for link in ["sinaweibo://browser?url=https://example.org/", "sinaweibo://browser?url=http://passport.weibo.cn/", "sinaweibo://browser?url=\(target)&url=\(target)", "sinaweibo://browser/other?url=\(target)", "other://browser?url=\(target)"] {
+            XCTAssertNil(LoginNavigation.verificationAction(URL(string: link), from: source), link)
+        }
+    }
+
+    @MainActor func testLoginOpensWrappedVerificationInCurrentWebView() async throws {
+        try await assertVerificationLink("sinaweibo://slidebrowser?url=https%3A%2F%2Fpassport.weibo.cn%2Fsignin%2Fsecondverify%2Findex%3Fid%3D1%26entry%3Dwapsso", opens: "https://passport.weibo.cn/signin/secondverify/index?id=1&entry=wapsso")
+    }
+
+    @MainActor func testClosingCaptchaWithoutMobileSessionContinuesOnOfficialSite() async throws {
+        try await assertVerificationLink("sinaweibo://browser/close", opens: LoginNavigation.mobileHome.absoluteString)
+    }
+
+    @MainActor private func assertVerificationLink(_ link: String, opens expected: String) async throws {
+        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+        let web = LoginRequestRecorder(frame: .zero, configuration: config)
+        let opened = expectation(description: "在当前登录页继续官方验证流程")
+        web.onRequest = { request in XCTAssertEqual(request.url?.absoluteString, expected); opened.fulfill() }
+        let coordinator = LoginWebView.Coordinator(ready: { XCTFail("验证前不能登录") }, failed: { XCTFail($0) })
+        coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
+        defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
+        web.loadSimulatedRequest(URLRequest(url: LoginNavigation.entry), responseHTML: "<html><body>验证</body></html>")
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", LoginNavigation.entry as NSURL), object: web)
+        guard await XCTWaiter.fulfillment(of: [loaded], timeout: 60) == .completed else { return XCTFail("模拟登录页未就绪") }
+        _ = try await web.callAsyncJavaScript("location.href = link; return true", arguments: ["link": link], in: nil, contentWorld: .page)
+        await fulfillment(of: [opened], timeout: 10)
+    }
+
     @MainActor func testMobileLandingRechecksWhenWebKitFinishesWritingTheCookie() async throws {
         let webStore = WKWebsiteDataStore.nonPersistent(), config = WKWebViewConfiguration()
         config.websiteDataStore = webStore
@@ -142,6 +197,34 @@ final class NativeTests: XCTestCase {
         let cookie = try await web.evaluateJavaScript("document.cookie = 'SUB=fixture-session; Path=/; Secure'; document.cookie") as? String
         XCTAssertEqual(cookie, "SUB=fixture-session")
         await fulfillment(of: [ready], timeout: 30)
+    }
+
+    @MainActor func testVerifiedWebSessionFinishesWhileStillOnCaptchaPage() async throws {
+        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: .zero, configuration: config)
+        let suite = UUID().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = Client(webStore: config.websiteDataStore, defaults: defaults) {
+            let session = URLSessionConfiguration.ephemeral; session.protocolClasses = [LoginContract.self]; return WeiboAPI(configuration: session)
+        }
+        client.loginSheet = true
+        let verified = expectation(description: "验证码页签发移动站会话后，账号通过校验并退出登录页")
+        let coordinator = LoginWebView.Coordinator(ready: {
+            Task {
+                do { try await client.confirmLogin() } catch { XCTFail(error.localizedDescription) }
+                verified.fulfill()
+            }
+        }, failed: { XCTFail($0) })
+        let captchaPage = try XCTUnwrap(URL(string: "https://passport.weibo.cn/signin/secondverify/index"))
+        web.loadSimulatedRequest(URLRequest(url: captchaPage), responseHTML: "<html><body>验证完成</body></html>")
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", captchaPage as NSURL), object: web)
+        guard await XCTWaiter.fulfillment(of: [loaded], timeout: 60) == .completed else { return XCTFail("验证页面未就绪") }
+        coordinator.web = web; config.websiteDataStore.httpCookieStore.add(coordinator)
+        defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
+        let value = try await web.evaluateJavaScript("document.cookie = 'SUB=fixture-session; Domain=weibo.cn; Path=/; Secure'; document.cookie") as? String
+        XCTAssertEqual(value, "SUB=fixture-session")
+        await fulfillment(of: [verified], timeout: 30)
+        XCTAssertEqual(web.url, captchaPage); XCTAssertEqual(client.uid, "42"); XCTAssertFalse(client.loginSheet)
     }
 
     func testBuildOneLibraryDecodesWithoutLosingData() throws {
@@ -171,6 +254,11 @@ final class NativeTests: XCTestCase {
         try await api.send(.publish, text: "图片", photos: [Data([1, 2, 3])])
         try await api.follow("42", enabled: false)
     }
+}
+
+private final class LoginRequestRecorder: WKWebView {
+    var onRequest: ((URLRequest) -> Void)?
+    override func load(_ request: URLRequest) -> WKNavigation? { onRequest?(request); return nil }
 }
 
 private final class OfflineContract: URLProtocol {
