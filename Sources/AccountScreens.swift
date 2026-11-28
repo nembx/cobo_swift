@@ -24,6 +24,10 @@ struct AccountScreen: View {
             Section("显示") {
                 Picker("外观", selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }
             }
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                Section("关于") { LabeledContent("版本", value: "\(version)（Build \(build)）") }
+            }
         }.navigationTitle("我")
         .confirmationDialog("退出微博账号？本机资料会保留在该账号下。", isPresented: $confirmLogout, titleVisibility: .visible) { Button("退出登录", role: .destructive) { Task { await client.signOut() } } }
         .sheet(isPresented: $compose) { Composer(action: .publish) }

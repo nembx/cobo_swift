@@ -14,10 +14,13 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Test on an iPhone simulator
         run: |
           set -euo pipefail
@@ -30,6 +33,14 @@ jobs:
         env:
           BUILD_NUMBER: ${{ github.run_number }}
         run: bash scripts/package.sh
+      - name: Prepare version and release notes from the IPA
+        id: metadata
+        env:
+          PREVIOUS_COMMIT: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(bash scripts/release-notes.sh "$GITHUB_RUN_NUMBER" "$PREVIOUS_COMMIT")
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: ios-release
@@ -37,6 +48,7 @@ jobs:
             dist/cobo_swift-unsigned.ipa
             dist/cobo_swift.dSYM.zip
             dist/SHA256SUMS
+            dist/RELEASE_NOTES.md
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -58,10 +70,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          APP_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           sha256sum --strict --check SHA256SUMS
-          tag="build-$GITHUB_RUN_NUMBER"
+          tag="v${APP_VERSION}-build.${GITHUB_RUN_NUMBER}"
+          title="cobo_swift v${APP_VERSION} · Build ${GITHUB_RUN_NUMBER}"
           if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets 2>/dev/null); then
             jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$release" >/dev/null
             if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
@@ -70,9 +84,7 @@ jobs:
               exit 0
             fi
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --draft \
-              --title "cobo_swift · Build $GITHUB_RUN_NUMBER" \
-              --notes "iOS 17+ 原生客户端。IPA 未签名，需自行签名安装。dSYM 用于符号化崩溃日志，SHA256SUMS 用于校验下载。构建提交：$GITHUB_SHA"
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --title "$title" --notes-file RELEASE_NOTES.md
           fi
           gh release upload "$tag" cobo_swift-unsigned.ipa cobo_swift.dSYM.zip SHA256SUMS --clobber
           gh release edit "$tag" --draft=false
