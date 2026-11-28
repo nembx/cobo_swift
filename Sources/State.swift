@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import CryptoKit
 
 @Observable @MainActor
 final class Pager<Item: Identifiable> {
@@ -41,6 +42,25 @@ final class Pager<Item: Identifiable> {
 
 struct Library: Codable {
     var saved: [Post] = [], history: [Post] = [], draft = ""
+    var readLater: [ReadingEntry] = []
+
+    init(draft: String = "") { self.draft = draft }
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        saved = try data.decode([Post].self, forKey: .saved); history = try data.decode([Post].self, forKey: .history)
+        draft = try data.decode(String.self, forKey: .draft)
+        readLater = try data.decodeIfPresent([ReadingEntry].self, forKey: .readLater) ?? []
+    }
+}
+
+struct ReadingEntry: Codable, Identifiable {
+    var id: String { post.id }
+    let post: Post
+    var read = false
+    func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || [post.body.text, post.body.author.name, post.quote?.text, post.quote?.author.name].compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(term) }
+    }
 }
 
 actor LibraryDisk {
@@ -71,54 +91,82 @@ final class Client {
     private(set) var identity = UUID()
     private(set) var ready = false
     var changedPosts: [String: Post] = [:]
+    private(set) var commentLikes: [String: (liked: Bool, count: Int)] = [:]
+    private(set) var pendingLikes: Set<String> = []
+    private(set) var threadCounts: [String: Int] = [:]
     var loginSheet = false
     var storageError: String?
-    private let disk = LibraryDisk()
-    private let snapshots = FeedCache()
+    let webStore: WKWebsiteDataStore
+    private let makeAPI: () -> WeiboAPI
+    private let disk: LibraryDisk
+    private let snapshots: FeedCache
+    private let defaults: UserDefaults
+    private static let receiptKey = "verifiedMobileSession"
     private var revision = 0
-    var demo: Bool { api.demo }
     var signedIn: Bool { uid != nil }
 
-    init() { api = WeiboAPI(demo: ProcessInfo.processInfo.arguments.contains("-sample-feed")) }
+    init(webStore: WKWebsiteDataStore? = nil, defaults: UserDefaults = .standard, disk: LibraryDisk = LibraryDisk(), snapshots: FeedCache = FeedCache(), makeAPI: @escaping () -> WeiboAPI = { WeiboAPI() }) {
+        self.webStore = webStore ?? .default(); self.defaults = defaults; self.disk = disk; self.snapshots = snapshots
+        self.makeAPI = makeAPI; api = makeAPI()
+    }
+
+    static func sessionFingerprint(_ cookies: [HTTPCookie]) -> String? {
+        let valid = cookies.filter {
+            $0.name == "SUB" && !$0.value.isEmpty && WeiboAPI.isMobileCookie($0) &&
+                ($0.expiresDate ?? .distantFuture) > Date() && ["/", "/api", "/api/", "/api/config"].contains($0.path)
+        }
+        guard !valid.isEmpty else { return nil }
+        let material = valid.map { [$0.domain, $0.path, $0.value].joined(separator: "\n") }.sorted().joined(separator: "\u{0}")
+        return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 
     func start() async {
         guard !ready else { return }
-        if !demo {
-            let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        let cookies = await webStore.httpCookieStore.allCookies()
+        if let fingerprint = Self.sessionFingerprint(cookies) {
             await api.install(cookies)
-            if cookies.contains(where: { $0.name == "SUB" }) {
-                do { uid = try await api.account().uid }
-                catch { await api.stop(); api = WeiboAPI() }
-            }
-            library = await disk.read(uid ?? "guest")
+            do {
+                let account = try await api.account(); uid = account.uid
+                defaults.set(["uid": account.uid, "fingerprint": fingerprint], forKey: Self.receiptKey)
+            } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code) {
+                let receipt = defaults.dictionary(forKey: Self.receiptKey) as? [String: String]
+                uid = receipt?["fingerprint"] == fingerprint ? receipt?["uid"] : nil
+            } catch { defaults.removeObject(forKey: Self.receiptKey) }
+            if uid == nil { await api.stop(); api = makeAPI() }
+        } else {
+            defaults.removeObject(forKey: Self.receiptKey)
         }
-        ready = true
+        library = await disk.read(uid ?? "guest"); ready = true
     }
 
     func confirmLogin() async throws {
-        let next = WeiboAPI()
-        await next.install(WKWebsiteDataStore.default().httpCookieStore.allCookies())
-        let id = try await next.account().uid
-        await replace(api: next, uid: id); loginSheet = false
-    }
-
-    func toggleDemo() async {
-        ready = false
-        if demo { await replace(api: WeiboAPI(), uid: nil); ready = false; await start() }
-        else { await replace(api: WeiboAPI(demo: true), uid: nil) }
+        let cookies = await webStore.httpCookieStore.allCookies()
+        guard let fingerprint = Self.sessionFingerprint(cookies) else { throw ServiceError.rejected("尚未收到移动微博的登录会话。请先在官方页面完成登录和验证，再点「检查登录」。") }
+        let next = makeAPI()
+        do {
+            await next.install(cookies)
+            let id = try await next.account().uid
+            try Task.checkCancellation()
+            guard Self.sessionFingerprint(await webStore.httpCookieStore.allCookies()) == fingerprint else { throw ServiceError.rejected("登录会话已变化，请重新检查。") }
+            try Task.checkCancellation()
+            defaults.set(["uid": id, "fingerprint": fingerprint], forKey: Self.receiptKey)
+            await replace(api: next, uid: id); loginSheet = false
+        } catch { await next.stop(); throw error }
     }
 
     func signOut() async {
         ready = false
-        await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        await replace(api: WeiboAPI(), uid: nil)
+        defaults.removeObject(forKey: Self.receiptKey)
+        await webStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await replace(api: makeAPI(), uid: nil)
     }
 
     private func replace(api newAPI: WeiboAPI, uid newUID: String?) async {
         let old = api
         ready = false; await old.stop()
-        library = newAPI.demo ? Library() : await disk.read(newUID ?? "guest")
-        changedPosts = [:]; uid = newUID; api = newAPI; identity = UUID(); ready = true
+        library = await disk.read(newUID ?? "guest")
+        changedPosts = [:]; commentLikes = [:]; pendingLikes = []; threadCounts = [:]
+        uid = newUID; api = newAPI; identity = UUID(); ready = true
     }
 
     func bookmark(_ post: Post) {
@@ -135,21 +183,46 @@ final class Client {
     func clearHistory() { library.history = []; persist() }
     func saveDraft(_ text: String) { library.draft = text; persist() }
 
+    func toggleReading(_ post: Post) {
+        if library.readLater.contains(where: { $0.id == post.id }) { library.readLater.removeAll { $0.id == post.id } }
+        else { library.readLater.insert(ReadingEntry(post: post), at: 0) }
+        persist()
+    }
+
+    func setRead(_ id: String, to read: Bool) {
+        guard let index = library.readLater.firstIndex(where: { $0.id == id }), library.readLater[index].read != read else { return }
+        library.readLater[index].read = read; persist()
+    }
+
+    func replied(to root: Reply, post: Post) {
+        threadCounts[root.id] = max(root.replyCount, threadCounts[root.id] ?? 0) + 1
+        var updated = changedPosts[post.id] ?? post; updated.comments += 1; changedPosts[post.id] = updated
+    }
+
+    func likeComment(_ comment: Reply) async throws {
+        guard signedIn else { loginSheet = true; return }
+        guard pendingLikes.insert(comment.id).inserted else { return }
+        let scope = identity; var current = comment
+        if let reaction = commentLikes[comment.id] { current.liked = reaction.liked; current.likes = reaction.count }
+        defer { if scope == identity { pendingLikes.remove(comment.id) } }
+        try await api.like(current)
+        if scope == identity { commentLikes[comment.id] = (!current.liked, max(0, current.likes + (current.liked ? -1 : 1))) }
+    }
+
     func cachedFeed(_ feed: Feed) async -> Page<Post>? {
-        guard !demo, let key = feed.cacheKey else { return nil }
+        guard let key = feed.cacheKey else { return nil }
         return await snapshots.read(scope: uid ?? "guest", key: key)
     }
 
     func timeline(_ feed: Feed, cursor: String?) async throws -> Page<Post> {
-        let scope = uid ?? "guest", live = !demo
+        let scope = uid ?? "guest"
         let page = try await api.feed(feed, cursor: cursor)
         try Task.checkCancellation()
-        if live, cursor == nil, let key = feed.cacheKey { await snapshots.store(page, scope: scope, key: key) }
+        if cursor == nil, let key = feed.cacheKey { await snapshots.store(page, scope: scope, key: key) }
         return page
     }
 
     private func persist() {
-        guard !demo else { return }
         revision += 1
         let scope = uid ?? "guest", value = library, version = revision
         Task {
@@ -192,27 +265,5 @@ actor FeedCache {
         guard let bytes = try? Data(contentsOf: file(scope, key)), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes),
               Date().timeIntervalSince(snapshot.date) < 86_400, !snapshot.posts.isEmpty else { return nil }
         return Page(items: snapshot.posts, next: snapshot.cursor)
-    }
-}
-
-enum Samples {
-    private static let subjects = ["城市漫步", "摄影", "周末"]
-    static func feed(_ feed: Feed, cursor: String?) -> Page<Post> {
-        let offset = Int(cursor ?? "0") ?? 0, limit = 168
-        guard offset < limit else { return Page(items: [], next: nil) }
-        let image = Bundle.main.url(forResource: "favicon", withExtension: "png")
-        let items = (offset..<min(offset + 24, limit)).compactMap { index -> Post? in
-            let subject = subjects[index % subjects.count]
-            let author: JSONObject = ["id": String(10 + index % 3), "screen_name": ["慢步手记", "光影收藏家", "周末编辑室"][index % 3]]
-            if case .user(let selected) = feed, selected.id != author.string("id") { return nil }
-            let text = "#\(subject)# 离线样本 \(index + 1) · 记录沿途遇见的人和风景。" + String(repeating: "\n从街角出发，看看今天有什么新发现。", count: index % 4)
-            if case .search(let term) = feed, !text.localizedCaseInsensitiveContains(term) { return nil }
-            var json: JSONObject = ["id": String(1000 + index), "user": author, "text": text, "source": "COBO 示例", "created_at": "今天", "comments_count": 1, "attitudes_count": index % 17]
-            if index % 3 == 1 { json["retweeted_status"] = ["user": ["screen_name": "原作者"], "text": "这是一条转发内容。"] }
-            guard var post = Post(json) else { return nil }
-            if let image, index % 2 == 0 { post.body.pictures = Array(repeating: Picture(thumbnail: image, original: image, live: nil), count: [1, 4, 9][(index / 2) % 3]) }
-            return post
-        }
-        return Page(items: items, next: offset + 24 < limit && !items.isEmpty ? String(offset + 24) : nil)
     }
 }

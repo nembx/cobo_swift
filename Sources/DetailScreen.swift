@@ -27,7 +27,11 @@ struct DetailScreen: View {
                     Button { write(.comment(post)) } label: { Label("\(post.comments)", systemImage: "bubble.right") }.accessibilityLabel("写评论")
                     Spacer()
                     Button { like() } label: { Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart") }.accessibilityLabel(post.liked ? "取消点赞" : "点赞").disabled(busy)
-                }.buttonStyle(.bordered).disabled(client.demo)
+                }.buttonStyle(.bordered)
+                HStack {
+                    NavigationLink(value: Route.reposts(post)) { Label("转发列表", systemImage: "list.bullet") }
+                    Spacer(); ReadingButton(post: post)
+                }.buttonStyle(.borderless).font(.subheadline)
                 if let notice {
                     Text(notice).font(.footnote).foregroundStyle(.secondary)
                     Button("重新加载正文") { Task { await load() } }.buttonStyle(.borderless)
@@ -35,7 +39,11 @@ struct DetailScreen: View {
             }.padding(.vertical, 6)
             Picker("评论排序", selection: $order) { ForEach(CommentOrder.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
         } row: { reply in
-            VStack(alignment: .leading, spacing: 6) { AuthorLine(author: reply.author, subtitle: reply.date); Text(reply.text).textSelection(.enabled) }.padding(.vertical, 4)
+            CommentLine(comment: reply) {
+                let count = max(reply.replyCount, client.threadCounts[reply.id] ?? 0)
+                NavigationLink(value: Route.thread(post, reply)) { Text(count > 0 ? "查看 \(count) 条回复" : "回复评论") }
+                    .accessibilityIdentifier("open-thread-" + reply.id)
+            }
         }.id("\(order.rawValue)-\(refreshID)")
         .navigationTitle("微博正文").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -47,12 +55,12 @@ struct DetailScreen: View {
         }
         .task { client.opened(post); await load() }
         .sheet(item: $writeSheet) { item in
-            Composer(action: item.action) {
+            Composer(action: item.action, onSent: {
                 var updated = post
                 if case .comment = item.action { updated.comments += 1; order = .time }
                 if case .repost = item.action { updated.reposts += 1 }
                 client.changedPosts[updated.id] = updated; refreshID = UUID()
-            }
+            })
         }
     }
 
@@ -82,6 +90,7 @@ struct DetailScreen: View {
 
 struct Composer: View {
     let action: Writing
+    var onReply: ((Reply?) -> Void)? = nil
     var onSent: () -> Void = {}
     @Environment(Client.self) private var client
     @Environment(\.dismiss) private var dismiss
@@ -127,8 +136,8 @@ struct Composer: View {
                     guard let original = try await item.loadTransferable(type: Data.self) else { throw ServiceError.rejected("无法读取所选照片。") }
                     attachments.append(try await ImagePipeline.shared.preparePhoto(original))
                 }
-                try await client.api.send(action, text: text, photos: attachments)
-                sent = true; if action == .publish { client.saveDraft("") }; onSent(); dismiss()
+                let reply = try await client.api.send(action, text: text, photos: attachments)
+                sent = true; if action == .publish { client.saveDraft("") }; onReply?(reply); onSent(); dismiss()
             } catch { failure = error.localizedDescription }
         }
     }

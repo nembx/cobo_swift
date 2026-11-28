@@ -13,10 +13,10 @@ struct AccountScreen: View {
                 if let uid = client.uid {
                     NavigationLink(value: Route.author(Author(["id": uid, "screen_name": "我的微博"]))) { Label("我的微博 · \(uid)", systemImage: "person.crop.circle") }
                     Button("退出登录", role: .destructive) { confirmLogout = true }
-                } else if client.demo { Label("离线示例 · 不会发送网络请求", systemImage: "airplane") }
-                else { Button("登录微博", systemImage: "person.crop.circle.badge.plus") { client.loginSheet = true } }
+                } else { Button("登录微博", systemImage: "person.crop.circle.badge.plus") { client.loginSheet = true } }
             }
             Section("本机资料") {
+                NavigationLink(value: Route.readLater) { Label("稍后再看（\(client.library.readLater.count)）", systemImage: "text.badge.plus") }
                 NavigationLink(value: Route.saved) { Label("本地收藏（\(client.library.saved.count)）", systemImage: "bookmark") }
                 NavigationLink(value: Route.history) { Label("浏览历史（\(client.library.history.count)）", systemImage: "clock") }
                 if client.signedIn { Button(client.library.draft.isEmpty ? "写微博" : "继续编辑草稿", systemImage: "square.and.pencil") { compose = true } }
@@ -24,9 +24,6 @@ struct AccountScreen: View {
             Section("显示") {
                 Picker("外观", selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }
             }
-            Section {
-                Button(client.demo ? "退出示例，返回微博" : "体验离线示例", systemImage: "rectangle.stack") { Task { await client.toggleDemo() } }
-            } footer: { Text("示例包含固定的图文时间线，可在没有账号或网络时体验滚动、看图和详情。示例与真实账号的收藏和历史分开。") }
         }.navigationTitle("我")
         .confirmationDialog("退出微博账号？本机资料会保留在该账号下。", isPresented: $confirmLogout, titleVisibility: .visible) { Button("退出登录", role: .destructive) { Task { await client.signOut() } } }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
@@ -73,49 +70,103 @@ struct ChatScreen: View {
             }
         }.id(refreshID).navigationTitle(conversation.name).navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("发私信", systemImage: "square.and.pencil") { compose = true } }
-        .sheet(isPresented: $compose) { Composer(action: .message(conversation)) { refreshID = UUID() } }
+        .sheet(isPresented: $compose) { Composer(action: .message(conversation), onSent: { refreshID = UUID() }) }
     }
 }
 
 struct LoginScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dismiss) private var dismiss
-    @State private var busy = false
+    @State private var attempt: Task<Void, Never>?
     @State private var message: String?
     @State private var reload = UUID()
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text("请在微博官方页面完成登录，然后点「完成」。").font(.footnote).padding(8)
+                Text("在微博官方页面完成登录和验证后会自动返回；未返回可点「检查登录」。").font(.footnote).padding(8)
                 if let message { Text(message).font(.footnote).foregroundStyle(.red).padding(6); Button("重新打开登录页") { self.message = nil; reload = UUID() } }
-                LoginWebView { message = $0 }.id(reload)
+                LoginWebView(store: client.webStore, ready: check, failed: { message = $0 }).id(reload)
             }.navigationTitle("微博官方登录").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { attempt?.cancel(); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("完成") { busy = true; Task { defer { busy = false }; do { try await client.confirmLogin() } catch { message = error.localizedDescription } } } }
+                    if attempt != nil { ProgressView("检查中") } else { Button("检查登录", action: check) }
                 }
             }
-        }.interactiveDismissDisabled(busy)
+        }.onDisappear { attempt?.cancel() }
+    }
+
+    private func check() {
+        guard attempt == nil else { return }
+        message = nil
+        attempt = Task {
+            defer { attempt = nil }
+            do { try await client.confirmLogin() }
+            catch { if !Task.isCancelled { message = error.localizedDescription } }
+        }
     }
 }
 
-private struct LoginWebView: UIViewRepresentable {
+enum LoginNavigation {
+    static let mobileHome = URL(string: "https://m.weibo.cn/")!
+    static let entry = URL(string: "https://passport.weibo.cn/signin/login?entry=wapsso&r=https%3A%2F%2Fm.weibo.cn%2F")!
+    static func trusted(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return ["weibo.cn", "weibo.com", "sina.com.cn"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+    static func landing(_ url: URL?) -> Bool {
+        guard trusted(url), let url, ["m.weibo.cn", "weibo.com", "www.weibo.com"].contains(url.host?.lowercased() ?? "") else { return false }
+        return url.path.isEmpty || url.path == "/" || url.path.hasPrefix("/u/")
+    }
+}
+
+struct LoginWebView: UIViewRepresentable {
+    let store: WKWebsiteDataStore
+    let ready: () -> Void
     let failed: (String) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(failed: failed) }
+    func makeCoordinator() -> Coordinator { Coordinator(ready: ready, failed: failed) }
     func makeUIView(context: Context) -> WKWebView {
-        let web = WKWebView(); web.navigationDelegate = context.coordinator
-        web.load(URLRequest(url: URL(string: "https://passport.weibo.cn/signin/login?entry=wapsso&r=https%3A%2F%2Fm.weibo.cn%2F")!)); return web
+        let config = WKWebViewConfiguration(); config.websiteDataStore = store
+        let web = WKWebView(frame: .zero, configuration: config), coordinator = context.coordinator
+        coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
+        store.httpCookieStore.add(coordinator); web.allowsBackForwardNavigationGestures = true
+        web.load(URLRequest(url: LoginNavigation.entry)); return web
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.configuration.websiteDataStore.httpCookieStore.remove(coordinator)
+        coordinator.web = nil; web.stopLoading(); web.navigationDelegate = nil; web.uiDelegate = nil
+    }
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPCookieStoreObserver {
+        weak var web: WKWebView?
+        private var forwarded = false
+        private var lastFingerprint: String?
+        let ready: () -> Void
         let failed: (String) -> Void
-        init(failed: @escaping (String) -> Void) { self.failed = failed }
+        init(ready: @escaping () -> Void, failed: @escaping (String) -> Void) { self.ready = ready; self.failed = failed }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard navigationAction.targetFrame?.isMainFrame != false else { decisionHandler(.allow); return }
-            let url = navigationAction.request.url, host = url?.host?.lowercased() ?? ""
-            let trusted = url?.scheme == "https" && ["weibo.cn", "weibo.com", "sina.com.cn"].contains { host == $0 || host.hasSuffix("." + $0) }
-            decisionHandler(trusted ? .allow : .cancel)
+            decisionHandler(LoginNavigation.trusted(navigationAction.request.url) ? .allow : .cancel)
+        }
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil, LoginNavigation.trusted(navigationAction.request.url) { webView.load(navigationAction.request) }
+            return nil
+        }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard LoginNavigation.landing(webView.url) else { return }
+            if webView.url?.host?.lowercased() != "m.weibo.cn", !forwarded {
+                forwarded = true; webView.load(URLRequest(url: LoginNavigation.mobileHome)); return
+            }
+            checkCookies()
+        }
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { checkCookies() }
+        private func checkCookies() {
+            guard let web, web.url?.host == "m.weibo.cn", LoginNavigation.landing(web.url) else { return }
+            Task {
+                let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+                guard self.web === web, web.url?.host == "m.weibo.cn", LoginNavigation.landing(web.url), let fingerprint = Client.sessionFingerprint(cookies), fingerprint != lastFingerprint else { return }
+                lastFingerprint = fingerprint; ready()
+            }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code != NSURLErrorCancelled { failed(error.localizedDescription) }

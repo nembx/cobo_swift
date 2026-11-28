@@ -24,6 +24,11 @@ actor ImagePipeline {
     func image(_ url: URL, pixels: Int) async throws -> UIImage {
         let key = "\(pixels)|\(url.absoluteString)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = UITestTransport.imageData(for: url) {
+            return try decode(CGImageSourceCreateWithData(fixture as CFData, nil), pixels: pixels, key: key)
+        }
+        #endif
         let local: URL
         if url.isFileURL { local = url }
         else {
@@ -35,7 +40,11 @@ actor ImagePipeline {
         defer { if !url.isFileURL { try? FileManager.default.removeItem(at: local) } }
         try Task.checkCancellation()
         if let cached = cache.object(forKey: key) { return cached }
-        guard let source = CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), let cg = Self.thumbnail(source, pixels: pixels) else { throw ServiceError.invalid }
+        return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key)
+    }
+
+    private func decode(_ source: CGImageSource?, pixels: Int, key: NSString) throws -> UIImage {
+        guard let source, let cg = Self.thumbnail(source, pixels: pixels) else { throw ServiceError.invalid }
         let image = UIImage(cgImage: cg); cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         return image
     }

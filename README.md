@@ -6,8 +6,8 @@
 
 ## 下载与安装
 
-- `CoboNative-unsigned.ipa` 是 **未签名的真机安装包**；请用自己的 Apple 签名安装，或在 Xcode 打开 `CoboNative.xcodeproj`，选择 Team 后直接运行。
-- `CoboNative.dSYM.zip` 是与该 IPA 匹配的调试符号，分析崩溃时请保留同一 Release 的版本。
+- `cobo_swift-unsigned.ipa` 是 **未签名的真机安装包**；请用自己的 Apple 签名安装，或在 Xcode 打开 `CoboNative.xcodeproj`，选择 Team 后直接运行。首个历史版本 `build-1` 的附件以 `CoboNative` 命名。
+- `cobo_swift.dSYM.zip` 是与该 IPA 匹配的调试符号，分析崩溃时请保留同一 Release 的版本。
 - `SHA256SUMS` 包含上述两个文件的 SHA-256。将三者下载到同一目录，运行 `shasum -a 256 -c SHA256SUMS` 即可校验。
 
 ## 自动发布

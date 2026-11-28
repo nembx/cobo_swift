@@ -13,13 +13,16 @@ targets:
   CoboNative:
     type: application
     platform: iOS
+    productName: cobo_swift
     sources:
       - Sources
       - Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cobo.app.native
-        INFOPLIST_KEY_CFBundleDisplayName: Cobo 原生版
+        PRODUCT_NAME: cobo_swift
+        PRODUCT_MODULE_NAME: CoboNative
+        INFOPLIST_KEY_CFBundleDisplayName: cobo_swift
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

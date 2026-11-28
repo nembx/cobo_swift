@@ -12,18 +12,25 @@ enum ServiceError: LocalizedError {
 }
 
 private final class APIRedirects: NSObject, URLSessionTaskDelegate {
+    let cookies: HTTPCookieStorage?
+    init(_ cookies: HTTPCookieStorage?) { self.cookies = cookies }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(request.url?.host == "m.weibo.cn" && request.url?.scheme == "https" ? request : nil)
+        guard let url = request.url, url.host == "m.weibo.cn", url.scheme == "https", url.port == nil || url.port == 443 else { completionHandler(nil); return }
+        var redirected = request
+        redirected.setValue(HTTPCookie.requestHeaderFields(with: cookies?.cookies(for: url) ?? [])["Cookie"], forHTTPHeaderField: "Cookie")
+        completionHandler(redirected)
     }
 }
 
 enum Writing: Hashable {
-    case publish, comment(Post), repost(Post), message(Conversation)
+    case publish, comment(Post), reply(Post, Reply), repost(Post), message(Conversation)
 
     var title: String {
         switch self {
         case .publish: "写微博"
         case .comment: "写评论"
+        case .reply(_, let target): "回复 @" + target.author.name
         case .repost: "转发微博"
         case .message: "发私信"
         }
@@ -55,23 +62,23 @@ struct ChatEntry: Identifiable {
 enum CommentOrder: String, CaseIterable { case hot = "热门", time = "最新" }
 
 actor WeiboAPI {
-    nonisolated let demo: Bool
     private let session: URLSession
+    private let cookieStore: HTTPCookieStorage?
     private static let base = URL(string: "https://m.weibo.cn")!
 
-    init(demo: Bool = false, configuration: URLSessionConfiguration = .ephemeral) {
-        self.demo = demo
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.timeoutIntervalForRequest = 18
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration, delegate: APIRedirects(), delegateQueue: nil)
+        cookieStore = configuration.httpCookieStorage
+        session = URLSession(configuration: configuration, delegate: APIRedirects(cookieStore), delegateQueue: nil)
+    }
+
+    nonisolated static func isMobileCookie(_ cookie: HTTPCookie) -> Bool {
+        ["m.weibo.cn", ".m.weibo.cn", ".weibo.cn"].contains(cookie.domain.lowercased())
     }
 
     func install(_ cookies: [HTTPCookie]) {
-        guard let storage = session.configuration.httpCookieStorage else { return }
-        for cookie in cookies {
-            let domain = cookie.domain.lowercased()
-            if domain == "m.weibo.cn" || domain == ".m.weibo.cn" || domain == ".weibo.cn" { storage.setCookie(cookie) }
-        }
+        for cookie in cookies where Self.isMobileCookie(cookie) && (cookie.expiresDate ?? .distantFuture) > Date() { cookieStore?.setCookie(cookie) }
     }
 
     func stop() { session.invalidateAndCancel() }
@@ -84,10 +91,13 @@ actor WeiboAPI {
     }
 
     private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil) async throws -> JSONObject {
-        guard !demo else { throw ServiceError.rejected("示例模式不会连接微博。") }
         var parts = URLComponents(url: Self.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { parts.percentEncodedQuery = Self.form(query) }
-        var request = URLRequest(url: parts.url!)
+        let url = parts.url!
+        var request = URLRequest(url: url)
+        if let cookies = cookieStore?.cookies(for: url), !cookies.isEmpty {
+            request.setValue(HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], forHTTPHeaderField: "Cookie")
+        }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("https://m.weibo.cn/", forHTTPHeaderField: "Referer")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
@@ -115,12 +125,11 @@ actor WeiboAPI {
 
     func account() async throws -> (uid: String, token: String) {
         let data = try await request("api/config").object("data")
-        guard let uid = data.string("uid").cursor, data["login"] as? Bool != false else { throw ServiceError.signIn }
+        guard let uid = data.string("uid").cursor, uid.allSatisfy(\.isNumber), ["", "true", "1"].contains(data.string("login").lowercased()) else { throw ServiceError.signIn }
         return (uid, data.string("st"))
     }
 
     func feed(_ feed: Feed, cursor: String?) async throws -> Page<Post> {
-        if demo { return Samples.feed(feed, cursor: cursor) }
         let path: String, query: [String: String]
         switch feed {
         case .following, .circle:
@@ -142,7 +151,6 @@ actor WeiboAPI {
     }
 
     func trends() async throws -> [String] {
-        if demo { return ["城市漫步", "摄影", "周末"] }
         let data = try await request("api/container/getIndex", query: ["containerid": "106003type=25&t=3&disable_hot=1&filter_type=realtimehot"]).object("data")
         var seen: Set<String> = []
         return data.objects("cards").flatMap { $0.objects("card_group") }.compactMap { item in
@@ -152,7 +160,6 @@ actor WeiboAPI {
     }
 
     func profile(_ author: Author) async throws -> ProfileInfo {
-        if demo { return ProfileInfo(author: author, bio: "这是只在本机显示的示例用户。", friends: "2", fans: "12", following: false) }
         let info = try await request("api/container/getIndex", query: ["type": "uid", "value": author.id]).object("data").object("userInfo")
         let fetched = Author(info); guard fetched.id == author.id else { throw ServiceError.invalid }
         return ProfileInfo(author: fetched, bio: Markup.text(info.string("description")), friends: info.string("follow_count").nonempty ?? info.string("friends_count"), fans: info.string("followers_count_str").nonempty ?? info.string("followers_count"), following: info.int("following") > 0)
@@ -164,11 +171,6 @@ actor WeiboAPI {
 
     func people(_ source: PeopleSource, ownUID: String?, cursor: String?) async throws -> Page<Author> {
         let number = Int(cursor ?? "1") ?? 1
-        if demo {
-            let sample = Samples.feed(.recommended, cursor: nil).items.prefix(3).map(\.body.author)
-            let matches = sample.filter { if case .search(let term) = source { return $0.name.contains(term) }; return true }
-            return Page(items: matches, next: nil)
-        }
         var query: [String: String]
         switch source {
         case .search(let term): query = ["containerid": "100103type=3&q=" + term, "page_type": "searchall", "page": String(number)]
@@ -190,7 +192,6 @@ actor WeiboAPI {
     }
 
     func detail(_ post: Post) async throws -> Post {
-        if demo { return post }
         var data = try await request("statuses/show", query: ["id": post.id]).object("data")
         if data.int("isLongText") == 1, data.object("longText").string("longTextContent").isEmpty,
            let extended = try? await request("statuses/extend", query: ["id": post.id]).object("data").string("longTextContent").nonempty { data["longTextContent"] = extended }
@@ -198,7 +199,6 @@ actor WeiboAPI {
     }
 
     func comments(_ post: Post, order: CommentOrder, cursor: String?) async throws -> Page<Reply> {
-        if demo { return Page(items: [Reply(["id": "1", "user": ["id": "2", "screen_name": "示例读者"], "text": "这是一条离线示例评论。"])!], next: nil) }
         var params = ["id": post.id], path = "api/comments/show"
         if order == .hot {
             path = "comments/hotflow"; params["mid"] = post.mid
@@ -207,8 +207,26 @@ actor WeiboAPI {
         } else { params["page"] = cursor ?? "1" }
         let data = try await request(path, query: params).object("data")
         let items = data.objects("data").compactMap(Reply.init), page = Int(cursor ?? "1") ?? 1
-        let next = order == .hot ? data.string("max_id").cursor.map { $0 + ":" + (data.string("max_id_type").nonempty ?? "0") } : (page < data.int("max") ? String(page + 1) : nil)
+        let next = order == .hot ? Self.hotCursor(data) : (page < data.int("max") ? String(page + 1) : nil)
         return Page(items: items, next: next != cursor ? next : nil)
+    }
+
+    private static func hotCursor(_ json: JSONObject) -> String? {
+        json.string("max_id").cursor.map { $0 + ":" + (json.string("max_id_type").nonempty ?? "0") }
+    }
+
+    func replies(to root: Reply, cursor: String?) async throws -> Page<Reply> {
+        let parts = cursor?.components(separatedBy: ":") ?? []
+        let json = try await request("comments/hotFlowChild", query: ["cid": root.id, "max_id": parts.first ?? "0", "max_id_type": parts.last ?? "0"])
+        let items = json.objects("data").compactMap(Reply.init), next = Self.hotCursor(json)
+        return Page(items: items, next: next == cursor ? nil : next)
+    }
+
+    func reposts(of post: Post, cursor: String?) async throws -> Page<Post> {
+        let page = Int(cursor ?? "1") ?? 1
+        let data = try await request("api/statuses/repostTimeline", query: ["id": post.id, "page": String(page)]).object("data")
+        let items = data.objects("data").compactMap(Post.init)
+        return Page(items: items, next: !items.isEmpty && page < data.int("max") ? String(page + 1) : nil)
     }
 
     func inbox(_ cursor: String?) async throws -> Page<Conversation> {
@@ -226,18 +244,23 @@ actor WeiboAPI {
         return Page(items: entries, next: next == cursor ? nil : next)
     }
 
-    private func write(_ path: String, _ fields: [String: String], token: String) async throws {
+    @discardableResult private func write(_ path: String, _ fields: [String: String], token: String) async throws -> JSONObject {
         guard !token.isEmpty else { throw ServiceError.signIn }
         var form = fields; form["st"] = token
         let response = try await request(path, token: token, body: Data(Self.form(form).utf8), contentType: "application/x-www-form-urlencoded; charset=utf-8")
         guard response.int("ok") == 1 else { throw ServiceError.invalid }
+        return response
     }
 
     func like(_ post: Post) async throws {
         try await write(post.liked ? "api/attitudes/destroy" : "api/attitudes/create", ["id": post.id, "attitude": "heart"], token: account().token)
     }
 
-    func send(_ action: Writing, text: String, photos: [Data]) async throws {
+    func like(_ comment: Reply) async throws {
+        try await write(comment.liked ? "comment/dislike" : "comment/like", ["id": comment.id], token: account().token)
+    }
+
+    @discardableResult func send(_ action: Writing, text: String, photos: [Data]) async throws -> Reply? {
         let token = try await account().token
         guard !token.isEmpty else { throw ServiceError.signIn }
         var fields = ["content": text], path: String
@@ -248,10 +271,14 @@ actor WeiboAPI {
             for photo in photos { ids.append(try await upload(photo, token: token)) }
             if !ids.isEmpty { fields["pic_ids"] = ids.joined(separator: ",") }
         case .comment(let post): path = "api/comments/create"; fields["id"] = post.id; fields["mid"] = post.mid
+        case .reply(let post, let target):
+            path = "api/comments/reply"; fields["id"] = post.id; fields["mid"] = post.mid; fields["cid"] = target.id
         case .repost(let post): path = "api/statuses/repost"; fields["id"] = post.id; fields["mid"] = post.mid
         case .message(let conversation): path = conversation.isGroup ? "api/groupchat/send" : "api/chat/send"; fields[conversation.isGroup ? "gid" : "uid"] = conversation.recipient
         }
-        try await write(path, fields, token: token)
+        let response = try await write(path, fields, token: token)
+        if case .reply = action { return Reply(response.object("data")) }
+        return nil
     }
 
     private func upload(_ jpeg: Data, token: String) async throws -> String {

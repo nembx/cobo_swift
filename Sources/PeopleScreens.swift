@@ -29,7 +29,7 @@ struct ProfileHeader: View {
                 HStack {
                     NavigationLink("关注 \(info.friends)", value: Route.people(.relations(author.id, followers: false)))
                     NavigationLink("粉丝 \(info.fans)", value: Route.people(.relations(author.id, followers: true)))
-                    if author.id != client.uid && !client.demo { Button(info.following ? "取消关注" : "关注博主") { changeFollow() }.disabled(busy) }
+                    if author.id != client.uid { Button(info.following ? "取消关注" : "关注博主") { changeFollow() }.disabled(busy) }
                 }.font(.subheadline).buttonStyle(.bordered)
             }
             if let error { Text(error).font(.caption); Button("重新加载资料") { Task { await load() } }.buttonStyle(.borderless) }

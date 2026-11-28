@@ -12,11 +12,11 @@ struct HomeScreen: View {
             }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
             FeedScreen(feed: feed).id(feed)
         }
-        .navigationTitle(client.demo ? "示例时间线" : "微博").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
         }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("写微博", systemImage: "square.and.pencil") { if client.signedIn { compose = true } else { client.loginSheet = true } }.disabled(client.demo) } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("写微博", systemImage: "square.and.pencil") { if client.signedIn { compose = true } else { client.loginSheet = true } } } }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
     }
 }
@@ -25,7 +25,7 @@ struct FeedScreen: View {
     let feed: Feed
     @Environment(Client.self) private var client
     var body: some View {
-        if feed.needsAccount && !client.signedIn && !client.demo { LoginPrompt() }
+        if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
             PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
                 if case .user(let author) = feed { ProfileHeader(author: author) }
@@ -59,6 +59,7 @@ struct PostRow: View {
             }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
         }.padding(.vertical, 6)
         .contextMenu {
+            ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }
             ShareLink(item: post.permalink)
         }

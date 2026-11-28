@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "0B10D40EE9401BC3BF1041C1"
-               BuildableName = "CoboNative.app"
+               BuildableName = "cobo_swift.app"
                BlueprintName = "CoboNative"
                ReferencedContainer = "container:CoboNative.xcodeproj">
             </BuildableReference>
@@ -33,7 +33,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0B10D40EE9401BC3BF1041C1"
-            BuildableName = "CoboNative.app"
+            BuildableName = "cobo_swift.app"
             BlueprintName = "CoboNative"
             ReferencedContainer = "container:CoboNative.xcodeproj">
          </BuildableReference>
@@ -80,7 +80,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0B10D40EE9401BC3BF1041C1"
-            BuildableName = "CoboNative.app"
+            BuildableName = "cobo_swift.app"
             BlueprintName = "CoboNative"
             ReferencedContainer = "container:CoboNative.xcodeproj">
          </BuildableReference>
@@ -97,7 +97,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0B10D40EE9401BC3BF1041C1"
-            BuildableName = "CoboNative.app"
+            BuildableName = "cobo_swift.app"
             BlueprintName = "CoboNative"
             ReferencedContainer = "container:CoboNative.xcodeproj">
          </BuildableReference>

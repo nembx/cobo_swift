@@ -16,14 +16,14 @@ xcodebuild -quiet -project "$root/CoboNative.xcodeproj" -scheme CoboNative \
 stage="$(mktemp -d "${TMPDIR:-/tmp}/cobo-ipa.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$root/dist" "$stage/Payload"
-ditto "$products/CoboNative.app" "$stage/Payload/CoboNative.app"
-ditto -c -k --norsrc --keepParent "$stage/Payload" "$stage/CoboNative-unsigned.ipa"
-ditto -c -k --norsrc --keepParent "$products/CoboNative.app.dSYM" "$stage/CoboNative.dSYM.zip"
+ditto "$products/cobo_swift.app" "$stage/Payload/cobo_swift.app"
+ditto -c -k --norsrc --keepParent "$stage/Payload" "$stage/cobo_swift-unsigned.ipa"
+ditto -c -k --norsrc --keepParent "$products/cobo_swift.app.dSYM" "$stage/cobo_swift.dSYM.zip"
 (
   cd "$stage"
-  unzip -tq CoboNative-unsigned.ipa
-  unzip -tq CoboNative.dSYM.zip
-  shasum -a 256 CoboNative-unsigned.ipa CoboNative.dSYM.zip > SHA256SUMS
-  mv CoboNative-unsigned.ipa CoboNative.dSYM.zip SHA256SUMS "$root/dist/"
+  unzip -tq cobo_swift-unsigned.ipa
+  unzip -tq cobo_swift.dSYM.zip
+  shasum -a 256 cobo_swift-unsigned.ipa cobo_swift.dSYM.zip > SHA256SUMS
+  mv cobo_swift-unsigned.ipa cobo_swift.dSYM.zip SHA256SUMS "$root/dist/"
 )
 printf 'Release files: %s/dist/\n' "$root"

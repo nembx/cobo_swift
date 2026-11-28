@@ -33,7 +33,10 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: ios-release
-          path: dist/
+          path: |
+            dist/cobo_swift-unsigned.ipa
+            dist/cobo_swift.dSYM.zip
+            dist/SHA256SUMS
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -62,14 +65,14 @@ jobs:
           if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets 2>/dev/null); then
             jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$release" >/dev/null
             if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
-              jq -e '([.assets[].name] | sort) == ["CoboNative-unsigned.ipa", "CoboNative.dSYM.zip", "SHA256SUMS"]' <<< "$release" >/dev/null
+              jq -e '([.assets[].name] | sort) == ["SHA256SUMS", "cobo_swift-unsigned.ipa", "cobo_swift.dSYM.zip"]' <<< "$release" >/dev/null
               echo "Release $tag is already published."
               exit 0
             fi
           else
             gh release create "$tag" --target "$GITHUB_SHA" --draft \
-              --title "Cobo Swift · Build $GITHUB_RUN_NUMBER" \
+              --title "cobo_swift · Build $GITHUB_RUN_NUMBER" \
               --notes "iOS 17+ 原生客户端。IPA 未签名，需自行签名安装。dSYM 用于符号化崩溃日志，SHA256SUMS 用于校验下载。构建提交：$GITHUB_SHA"
           fi
-          gh release upload "$tag" CoboNative-unsigned.ipa CoboNative.dSYM.zip SHA256SUMS --clobber
+          gh release upload "$tag" cobo_swift-unsigned.ipa cobo_swift.dSYM.zip SHA256SUMS --clobber
           gh release edit "$tag" --draft=false

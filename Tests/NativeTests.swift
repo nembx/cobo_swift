@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import WebKit
 @testable import CoboNative
 
 final class NativeTests: XCTestCase {
@@ -77,6 +78,77 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(WeiboAPI.form(["content": "A+B & C"]), "content=A%2BB%20%26%20C")
     }
 
+    func testWebCookieHandoffValidatesTheMobileAccount() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [LoginContract.self]
+        let api = WeiboAPI(configuration: config)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "fixture-session", .domain: ".weibo.cn", .path: "/", .secure: "TRUE"]))
+        await api.install([cookie]); let account = try await api.account()
+        XCTAssertEqual(account.uid, "42")
+        await api.stop()
+    }
+
+    @MainActor func testVerifiedSessionRestoresOfflineOnlyWithSameCookieAndClearsOnLogout() async throws {
+        let name = UUID().uuidString, web = WKWebsiteDataStore.nonPersistent(), defaults = UserDefaults(suiteName: name)!
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name), disk = LibraryDisk(folder: folder)
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: folder) }
+        func makeClient(_ transport: URLProtocol.Type) -> Client {
+            Client(webStore: web, defaults: defaults, disk: disk) {
+                let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [transport]; return WeiboAPI(configuration: config)
+            }
+        }
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "fixture-session", .domain: ".weibo.cn", .path: "/", .secure: "TRUE"]))
+        await web.httpCookieStore.setCookie(cookie)
+        let signed = makeClient(LoginContract.self); signed.loginSheet = true; try await signed.confirmLogin()
+        XCTAssertEqual(signed.uid, "42"); XCTAssertFalse(signed.loginSheet)
+        try await disk.store(Library(draft: "属于 42"), scope: "42", revision: 1)
+        let offline = makeClient(OfflineContract.self); await offline.start()
+        XCTAssertEqual(offline.uid, "42"); XCTAssertEqual(offline.library.draft, "属于 42")
+        let changed = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "different-session", .domain: ".weibo.cn", .path: "/", .secure: "TRUE"]))
+        await web.httpCookieStore.setCookie(changed)
+        let other = makeClient(OfflineContract.self); await other.start()
+        XCTAssertNil(other.uid); XCTAssertTrue(other.library.draft.isEmpty)
+        await signed.signOut(); XCTAssertNil(signed.uid)
+        let cookies = await web.httpCookieStore.allCookies(); XCTAssertNil(Client.sessionFingerprint(cookies))
+        XCTAssertNil(defaults.object(forKey: "verifiedMobileSession"))
+    }
+
+    @MainActor func testLoginScopeAndTrustedLandingPages() async throws {
+        XCTAssertTrue(LoginNavigation.trusted(URL(string: "https://passport.weibo.com/sso/signin")))
+        XCTAssertTrue(LoginNavigation.landing(URL(string: "https://m.weibo.cn/")))
+        for value in ["https://passport.weibo.cn/signin/login", "https://security.weibo.com/captcha", "https://m.weibo.cn.evil.invalid/", "http://m.weibo.cn/", "https://m.weibo.cn:4433/", "https://evil.invalid@m.weibo.cn/"] {
+            XCTAssertFalse(LoginNavigation.landing(URL(string: value)))
+        }
+        for (domain, path) in [(".weibo.com", "/"), ("passport.weibo.cn", "/"), (".weibo.cn", "/signin")] {
+            let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "fixture-session", .domain: domain, .path: path, .secure: "TRUE"]))
+            XCTAssertNil(Client.sessionFingerprint([cookie]))
+            let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [LoginContract.self]
+            let api = WeiboAPI(configuration: config); await api.install([cookie])
+            do { _ = try await api.account(); XCTFail("不应跨 Cookie 作用域登录") } catch ServiceError.signIn {}
+            await api.stop()
+        }
+    }
+
+    @MainActor func testMobileLandingRechecksWhenWebKitFinishesWritingTheCookie() async throws {
+        let webStore = WKWebsiteDataStore.nonPersistent(), config = WKWebViewConfiguration()
+        config.websiteDataStore = webStore
+        let web = WKWebView(frame: .zero, configuration: config), ready = expectation(description: "会话就绪后自动检查")
+        ready.assertForOverFulfill = true
+        let coordinator = LoginWebView.Coordinator(ready: { ready.fulfill() }, failed: { XCTFail($0) })
+        coordinator.web = web; web.navigationDelegate = coordinator; webStore.httpCookieStore.add(coordinator)
+        defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
+        web.loadHTMLString("<html><body></body></html>", baseURL: LoginNavigation.mobileHome)
+        for _ in 0..<100 where web.isLoading || !LoginNavigation.landing(web.url) { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertTrue(LoginNavigation.landing(web.url))
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "fixture-session", .domain: ".weibo.cn", .path: "/", .secure: "TRUE"]))
+        await webStore.httpCookieStore.setCookie(cookie)
+        await fulfillment(of: [ready], timeout: 3)
+    }
+
+    func testBuildOneLibraryDecodesWithoutLosingData() throws {
+        let old = try JSONDecoder().decode(Library.self, from: Data(#"{"saved":[],"history":[],"draft":"旧版草稿"}"#.utf8))
+        XCTAssertEqual(old.draft, "旧版草稿"); XCTAssertTrue(old.readLater.isEmpty)
+    }
+
     func testJPEGDownsamplingCapsPixelCount() async throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { context in
             UIColor.orange.setFill(); context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
@@ -92,10 +164,33 @@ final class NativeTests: XCTestCase {
         let api = WeiboAPI(configuration: config), post = Post(["id": "123", "mid": "456"])!
         try await api.like(post)
         try await api.send(.comment(post), text: "A+B & C", photos: [])
+        var child = Reply(["idstr": "789", "user": ["id": "9"]])!
+        let reply = try await api.send(.reply(post, child), text: "A+B & C", photos: [])
+        XCTAssertEqual(reply?.id, "987"); try await api.like(child); child.liked = true; try await api.like(child)
         try await api.send(.repost(post), text: "转发", photos: [])
         try await api.send(.publish, text: "图片", photos: [Data([1, 2, 3])])
         try await api.follow("42", enabled: false)
     }
+}
+
+private final class OfflineContract: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
+}
+
+private final class LoginContract: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let verified = request.value(forHTTPHeaderField: "Cookie")?.contains("SUB=fixture-session") == true
+        let account: JSONObject = ["uid": verified ? "42" : "0", "login": verified]
+        let json: JSONObject = ["ok": 1, "data": account]
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json)); client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class WriteStub: URLProtocol {
@@ -113,7 +208,8 @@ private final class WriteStub: URLProtocol {
                 while true { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
             }
             let body = String(decoding: data, as: UTF8.self)
-            let required: [String: [String]] = ["/api/attitudes/create": ["id=123", "attitude=heart"], "/api/comments/create": ["content=A%2BB%20%26%20C", "mid=456"], "/api/statuses/repost": ["content=", "id=123"], "/api/statuses/update": ["pic_ids=photo-id"], "/api/statuses/uploadPic": ["name=\"pic\"", "image/jpeg"], "/api/friendships/destory": ["uid=42"]]
+            let required: [String: [String]] = ["/api/attitudes/create": ["id=123", "attitude=heart"], "/api/comments/create": ["content=A%2BB%20%26%20C", "mid=456"], "/api/comments/reply": ["content=A%2BB%20%26%20C", "cid=789", "id=123", "mid=456"], "/comment/like": ["id=789"], "/comment/dislike": ["id=789"], "/api/statuses/repost": ["content=", "id=123"], "/api/statuses/update": ["pic_ids=photo-id"], "/api/statuses/uploadPic": ["name=\"pic\"", "image/jpeg"], "/api/friendships/destory": ["uid=42"]]
+            if path == "/api/comments/reply" { json["data"] = ["id": "987", "text": "回复"] }
             if path.hasSuffix("uploadPic") { json["pic_id"] = "photo-id" }
             if request.httpMethod != "POST" || request.value(forHTTPHeaderField: "X-XSRF-TOKEN") != "test-token" || !body.contains("test-token") || required[path]?.allSatisfy(body.contains) != true { json = ["ok": 0, "msg": "写入请求与原接口不符：" + path] }
         }

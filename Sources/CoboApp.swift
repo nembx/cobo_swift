@@ -2,7 +2,12 @@ import SwiftUI
 
 @main
 struct CoboApp: App {
-    @State private var client = Client()
+    @State private var client: Client = {
+        #if DEBUG && targetEnvironment(simulator)
+        if let testing = UITestTransport.clientForTests() { return testing }
+        #endif
+        return Client()
+    }()
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some Scene {
@@ -26,7 +31,7 @@ struct CoboApp: App {
     }
 }
 
-enum Route: Hashable { case post(Post), author(Author), search(String), people(PeopleSource), saved, history, chat(Conversation) }
+enum Route: Hashable { case post(Post), author(Author), search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), reposts(Post), chat(Conversation) }
 private struct NavigateKey: EnvironmentKey { static let defaultValue: (Route) -> Void = { _ in } }
 extension EnvironmentValues {
     var navigate: (Route) -> Void {
@@ -36,6 +41,7 @@ extension EnvironmentValues {
 }
 
 struct NavRoot<Root: View>: View {
+    @Environment(Client.self) private var client
     @ViewBuilder let root: () -> Root
     @State private var path: [Route] = []
     var body: some View {
@@ -48,6 +54,10 @@ struct NavRoot<Root: View>: View {
                 case .people(let source): PeopleScreen(source: source).navigationTitle(source.title)
                 case .saved: LibraryScreen(saved: true)
                 case .history: LibraryScreen(saved: false)
+                case .readLater: ReadLaterScreen()
+                case .readingPost(let post): DetailScreen(initial: post).onAppear { client.setRead(post.id, to: true) }
+                case .thread(let post, let root): CommentThread(post: post, root: root)
+                case .reposts(let post): RepostList(post: post)
                 case .chat(let conversation): ChatScreen(conversation: conversation)
                 }
             }
@@ -97,11 +107,11 @@ struct LoginPrompt: View {
     @Environment(Client.self) private var client
     var body: some View {
         ContentUnavailableView {
-            Label(client.demo ? "当前为离线示例" : "需要微博账号", systemImage: "person.crop.circle")
+            Label("需要微博账号", systemImage: "person.crop.circle")
         } description: {
-            Text(client.demo ? "该操作需要真实账号。可在「我」退出示例。" : "在微博官方页面登录后即可继续。")
+            Text("在微博官方页面登录后即可继续。")
         } actions: {
-            if !client.demo { Button("登录微博") { client.loginSheet = true }.buttonStyle(.borderedProminent) }
+            Button("登录微博") { client.loginSheet = true }.buttonStyle(.borderedProminent)
         }
     }
 }

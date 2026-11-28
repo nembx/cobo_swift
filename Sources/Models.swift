@@ -135,11 +135,22 @@ struct Post: Codable, Identifiable, Hashable {
     }
 }
 
-struct Reply: Identifiable {
+struct Reply: Identifiable, Hashable {
     let id: String, author: Author, text: String, date: String
+    let preview: [Reply], replyCount: Int
+    var liked: Bool, likes: Int
+
     init?(_ json: JSONObject) {
-        guard let identifier = json.string("id").nonempty else { return nil }
+        self.init(json, includePreview: true)
+    }
+
+    private init?(_ json: JSONObject, includePreview: Bool) {
+        guard let identifier = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
         id = identifier; author = Author(json.object("user")); text = Markup.text(json.string("text")); date = json.string("created_at")
+        preview = includePreview ? json.objects("comments").compactMap { Reply($0, includePreview: false) } : []
+        replyCount = max(json.int("total_number"), preview.count)
+        liked = json.int("liked") > 0 || json.int("like_state") > 0 || json.int("attitudes_status") > 0
+        likes = json["like_count"] == nil ? json.int("like_counts") : json.int("like_count")
     }
 }
 
