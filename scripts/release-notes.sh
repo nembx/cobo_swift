@@ -25,7 +25,7 @@ fi
     printf '\n## 本次推送的提交\n\n'
     git log --reverse --format='- %s (`%h`)' "$previous..HEAD"
   fi
-  printf '\n---\n\niOS 17+ · 版本 %s · Build %s · 提交 `%s`\n\n' "$version" "$build" "$(git rev-parse --short HEAD)"
+  printf '\n---\n\niOS 17+ · 版本 %s · 提交 `%s`\n\n' "$version" "$(git rev-parse --short HEAD)"
   printf '%s\n' 'IPA 未签名，需自行签名安装。dSYM 用于解析崩溃日志，SHA256SUMS 用于校验下载。'
 } > dist/RELEASE_NOTES.md
 printf '%s\n' "$version"

@@ -22,10 +22,10 @@
 
 ## 自动发布
 
-每次推送到 `main`（包括合并 PR）都会运行模拟器测试、构建并发布三个附件。Release 标题和标签包含 IPA 的实际版本及构建号，例如 `cobo_swift v1.1.0 · Build 2`、`v1.1.0-build.2`。构建号取自 Actions 运行编号；安装后也可以在「我 → 关于」查看。原有 `build-1` 标签保留不变。
+每次推送到 `main`（包括合并 PR）都会运行模拟器测试并打包。测试通过后，每个应用版本只发布一次：Release 标题和标签都取自 IPA 的实际版本，例如 `v1.2.0`。同一版本再次推送或重跑时，不重复创建、不覆盖已发布的附件。IPA 内部仍保留 Apple 构建号，可在「我 → 关于」查看；历史标签和下载地址不变。
 
 发布新版本时，修改 `project.yml` 的 `MARKETING_VERSION`，运行 `xcodegen generate --spec project.yml`，并在 `docs/releases/<版本号>.md` 写明用户可见的更新（见 [1.1.0 更新说明](docs/releases/1.1.0.md)）。CI 会把对应说明和本次推送的提交摘要写入 Release 正文；缺少该版本说明时不会发布。提交采用 Conventional Commits，例如 `fix(auth): 修复会话恢复`。
 
-PR 只测试和打包，不发布；失败的构建不会生成公开 Release。也可以在 Actions → **Build and Release iOS** → **Run workflow** 选择 `main` 单独发一版。重跑同一次运行不会重复发布已经完成的 Release。
+PR 只测试和打包，不发布；失败的构建不会生成公开 Release。也可以在 Actions → **Build and Release iOS** → **Run workflow** 选择 `main` 补发尚未发布的版本；要发布新的安装包，请先提升应用版本号。
 
 本地执行 `bash scripts/package.sh` 可在 `dist/` 生成相同类型的三个文件。构建产物不提交到 Git。

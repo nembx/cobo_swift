@@ -74,6 +74,9 @@ jobs:
   release:
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: ios-release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -92,17 +95,18 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --strict --check SHA256SUMS
-          tag="v${APP_VERSION}-build.${GITHUB_RUN_NUMBER}"
-          title="cobo_swift v${APP_VERSION} · Build ${GITHUB_RUN_NUMBER}"
-          if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets 2>/dev/null); then
-            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$release" >/dev/null
+          tag="v${APP_VERSION}"
+          if release=$(gh release view "$tag" --json isDraft,targetCommitish); then
             if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
-              jq -e '([.assets[].name] | sort) == ["SHA256SUMS", "cobo_swift-unsigned.ipa", "cobo_swift.dSYM.zip"]' <<< "$release" >/dev/null
-              echo "Release $tag is already published."
+              echo "Release $tag is already published; leaving its tag and downloads unchanged."
               exit 0
             fi
+            if ! jq -e --arg sha "$GITHUB_SHA" '.isDraft == true and .targetCommitish == $sha' <<< "$release" >/dev/null; then
+              echo "::error::Draft $tag belongs to a different commit. Resolve the existing draft before publishing."
+              exit 1
+            fi
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --draft --title "$title" --notes-file RELEASE_NOTES.md
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --title "$tag" --notes-file RELEASE_NOTES.md
           fi
           gh release upload "$tag" cobo_swift-unsigned.ipa cobo_swift.dSYM.zip SHA256SUMS --clobber
           gh release edit "$tag" --draft=false
