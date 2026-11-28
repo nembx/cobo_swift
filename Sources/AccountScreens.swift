@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import OSLog
 
 struct AccountScreen: View {
     @Environment(Client.self) private var client
@@ -10,17 +11,21 @@ struct AccountScreen: View {
     var body: some View {
         Form {
             Section("账号") {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(client.signedIn ? "我的账号" : "游客").font(.title3.bold())
-                        Text(client.uid.map { "UID · \($0)" } ?? "收藏、浏览历史与稍后再看保存在本机").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 4)
                 if let uid = client.uid {
-                    NavigationLink(value: Route.author(Author(["id": uid, "screen_name": "我的微博"]))) { Label("我的微博 · \(uid)", systemImage: "person.crop.circle") }
+                    let account = Author(["id": uid, "screen_name": "我的微博"])
+                    ProfileHeader(author: account).id(uid)
+                    NavigationLink(value: Route.author(account)) { Label("我的微博", systemImage: "person.crop.circle") }
                     Button("退出登录", role: .destructive) { confirmLogout = true }
-                } else { Button("登录微博", systemImage: "person.crop.circle.badge.plus") { client.loginSheet = true } }
+                } else {
+                    HStack(spacing: 12) {
+                        Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("游客").font(.title3.bold())
+                            Text("收藏、浏览历史与稍后再看保存在本机").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 4)
+                    Button("登录微博", systemImage: "person.crop.circle.badge.plus") { client.loginSheet = true }
+                }
             }
             Section("本机资料") {
                 NavigationLink(value: Route.readLater) { Label("稍后再看（\(client.library.readLater.count)）", systemImage: "text.badge.plus") }
@@ -96,13 +101,17 @@ struct LoginScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var attempt: Task<Void, Never>?
     @State private var message: String?
-    @State private var reload = UUID()
+    @State private var visit = LoginNavigation.Visit(page: .signIn)
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Text("在微博官方页面完成登录和验证后会自动返回；未返回可点「检查登录」。").font(.footnote).padding(8)
-                if let message { Text(message).font(.footnote).foregroundStyle(.red).padding(6); Button("重新打开登录页") { self.message = nil; reload = UUID() } }
-                LoginWebView(store: client.webStore, ready: check, failed: { message = $0 }).id(reload)
+                if let message {
+                    Text(message).font(.footnote).foregroundStyle(.red).padding(6)
+                    Button("继续到微博移动站") { open(.mobileHome) }
+                    Button("重新打开登录页") { open(.signIn) }
+                }
+                LoginWebView(store: client.webStore, visit: visit, ready: check, failed: { message = $0 })
             }.navigationTitle("微博官方登录").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { attempt?.cancel(); dismiss() } }
@@ -111,6 +120,10 @@ struct LoginScreen: View {
                 }
             }
         }.onDisappear { attempt?.cancel() }
+    }
+
+    private func open(_ page: LoginNavigation.Visit.Page) {
+        message = nil; visit = LoginNavigation.Visit(page: page)
     }
 
     private func check() {
@@ -127,10 +140,22 @@ struct LoginScreen: View {
 enum LoginNavigation {
     static let mobileHome = URL(string: "https://m.weibo.cn/")!
     static let entry = URL(string: "https://passport.weibo.cn/signin/login?entry=wapsso&r=https%3A%2F%2Fm.weibo.cn%2F")!
+    static let sinaPassportHost = "passport.sina.cn"
+    struct Visit {
+        enum Page { case signIn, mobileHome }
+        let page: Page
+        let id = UUID()
+        var url: URL { page == .signIn ? LoginNavigation.entry : LoginNavigation.mobileHome }
+    }
+    private static func httpsHost(_ url: URL?) -> String? {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return nil }
+        return url.host?.lowercased()
+    }
     static func trusted(_ url: URL?) -> Bool {
-        guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        guard let host = httpsHost(url) else { return false }
         return ["weibo.cn", "weibo.com", "sina.com.cn"].contains { host == $0 || host.hasSuffix("." + $0) }
     }
+    static func allowsWebNavigation(_ url: URL?) -> Bool { trusted(url) || httpsHost(url) == sinaPassportHost }
     static func landing(_ url: URL?) -> Bool {
         guard trusted(url), let url, ["m.weibo.cn", "weibo.com", "www.weibo.com"].contains(url.host?.lowercased() ?? "") else { return false }
         return url.path.isEmpty || url.path == "/" || url.path.hasPrefix("/u/")
@@ -152,6 +177,7 @@ enum LoginNavigation {
 
 struct LoginWebView: UIViewRepresentable {
     let store: WKWebsiteDataStore
+    let visit: LoginNavigation.Visit
     let ready: () -> Void
     let failed: (String) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(ready: ready, failed: failed) }
@@ -160,9 +186,9 @@ struct LoginWebView: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: config), coordinator = context.coordinator
         coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
         store.httpCookieStore.add(coordinator); web.allowsBackForwardNavigationGestures = true
-        web.load(URLRequest(url: LoginNavigation.entry)); return web
+        coordinator.load(visit, in: web); return web
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) { context.coordinator.load(visit, in: uiView) }
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.websiteDataStore.httpCookieStore.remove(coordinator)
         coordinator.web = nil; web.stopLoading(); web.navigationDelegate = nil; web.uiDelegate = nil
@@ -172,31 +198,55 @@ struct LoginWebView: UIViewRepresentable {
         private var forwarded = false
         private var resumedAfterClose = false
         private var lastFingerprint: String?
+        private var lastVisit: UUID?
         let ready: () -> Void
         let failed: (String) -> Void
         init(ready: @escaping () -> Void, failed: @escaping (String) -> Void) { self.ready = ready; self.failed = failed }
+        func load(_ visit: LoginNavigation.Visit, in webView: WKWebView) {
+            guard visit.id != lastVisit else { return }
+            lastVisit = visit.id; forwarded = false; resumedAfterClose = false; lastFingerprint = nil
+            webView.load(URLRequest(url: visit.url))
+        }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let url = navigationAction.request.url
             if let action = LoginNavigation.verificationAction(url, from: navigationAction.sourceFrame.request.url) {
-                decisionHandler(.cancel); handle(action, in: webView); return
+                decisionHandler(.cancel); handle(action, link: url, in: webView); return
             }
             if navigationAction.targetFrame?.isMainFrame == false {
                 let isWebFrame = ["https", "http", "about", "data", "blob", "javascript"].contains(url?.scheme?.lowercased() ?? "")
                 decisionHandler(isWebFrame ? .allow : .cancel); return
             }
-            decisionHandler(LoginNavigation.trusted(url) ? .allow : .cancel)
+            guard LoginNavigation.allowsWebNavigation(url) else {
+                decisionHandler(.cancel); reportBlocked(url); return
+            }
+            if url?.host?.lowercased() == LoginNavigation.sinaPassportHost { trace("passport.allowed", url) }
+            decisionHandler(.allow)
         }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard navigationAction.targetFrame == nil else { return nil }
-            if LoginNavigation.trusted(navigationAction.request.url) { webView.load(navigationAction.request) }
-            else if let action = LoginNavigation.verificationAction(navigationAction.request.url, from: navigationAction.sourceFrame.request.url) { handle(action, in: webView) }
+            if LoginNavigation.allowsWebNavigation(navigationAction.request.url) { webView.load(navigationAction.request) }
+            else if let action = LoginNavigation.verificationAction(navigationAction.request.url, from: navigationAction.sourceFrame.request.url) { handle(action, link: navigationAction.request.url, in: webView) }
+            else { reportBlocked(navigationAction.request.url) }
             return nil
         }
-        private func handle(_ action: LoginNavigation.VerificationAction, in webView: WKWebView) {
+        private func handle(_ action: LoginNavigation.VerificationAction, link: URL?, in webView: WKWebView) {
             switch action {
-            case .open(let target): webView.load(URLRequest(url: target))
-            case .finish: checkCookies(resumeAfterClose: true)
+            case .open(let target): trace("callback.open", link); webView.load(URLRequest(url: target))
+            case .finish: trace("callback.finish", link); checkCookies(resumeAfterClose: true)
             }
+        }
+        private func reportBlocked(_ url: URL?) {
+            trace("navigation.blocked", url)
+            failed("为保护账号，未打开不受支持的登录地址。若已完成官方验证，可点「继续到微博移动站」；否则请在当前页面完成验证。")
+        }
+        private func trace(_ decision: String, _ url: URL?) {
+            #if DEBUG
+            let scheme = url?.scheme?.lowercased() ?? ""
+            let kind = ["http", "https", "weibo", "sinaweibo", "about"].contains(scheme) ? scheme : "other"
+            let host = url?.host?.lowercased() ?? ""
+            let site = host == LoginNavigation.sinaPassportHost ? host : (["weibo.cn", "weibo.com", "sina.com.cn"].first { host == $0 || host.hasSuffix("." + $0) } ?? "other")
+            Logger(subsystem: "com.cobo.app.native", category: "LoginNavigation").notice("decision=\(decision, privacy: .public) scheme=\(kind, privacy: .public) site=\(site, privacy: .public) host=\(host, privacy: .private(mask: .hash))")
+            #endif
         }
         func webViewDidClose(_ webView: WKWebView) { checkCookies(resumeAfterClose: true) }
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { checkCookies() }
@@ -230,7 +280,9 @@ struct LoginWebView: UIViewRepresentable {
         }
         private func reportNavigationFailure(_ error: NSError) {
             let frameLoadInterruptedByPolicyChange = 102
-            if error.domain == "WebKitErrorDomain", error.code == frameLoadInterruptedByPolicyChange { return }
+            if error.domain == "WebKitErrorDomain", error.code == frameLoadInterruptedByPolicyChange {
+                trace("webkit.interrupted", error.userInfo[NSURLErrorFailingURLErrorKey] as? URL); return
+            }
             if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
             failed(error.localizedDescription)
         }

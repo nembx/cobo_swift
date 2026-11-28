@@ -29,18 +29,32 @@ actor ImagePipeline {
             return try decode(CGImageSourceCreateWithData(fixture as CFData, nil), pixels: pixels, key: key)
         }
         #endif
-        let local: URL
-        if url.isFileURL { local = url }
-        else {
-            var request = URLRequest(url: url); request.setValue("https://m.weibo.cn/", forHTTPHeaderField: "Referer")
-            let (file, response) = try await session.download(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw ServiceError.invalid }
-            local = file
+        return try await withImageFile(at: url) { local in
+            if let cached = cache.object(forKey: key) { return cached }
+            return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key)
         }
-        defer { if !url.isFileURL { try? FileManager.default.removeItem(at: local) } }
+    }
+
+    func originalForExport(_ url: URL, number: Int) async throws -> OriginalImageExport {
+        try await withImageFile(at: url) { try OriginalImageExport(copying: $0, number: number) }
+    }
+
+    private func withImageFile<Result>(at url: URL, read: (URL) throws -> Result) async throws -> Result {
         try Task.checkCancellation()
-        if let cached = cache.object(forKey: key) { return cached }
-        return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key)
+        if url.isFileURL { return try read(url) }
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = UITestTransport.imageData(for: url) {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try fixture.write(to: file); return try read(file)
+        }
+        #endif
+        var request = URLRequest(url: url); request.setValue("https://m.weibo.cn/", forHTTPHeaderField: "Referer")
+        let (file, response) = try await session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw ServiceError.invalid }
+        try Task.checkCancellation()
+        return try read(file)
     }
 
     private func decode(_ source: CGImageSource?, pixels: Int, key: NSString) throws -> UIImage {
@@ -86,6 +100,9 @@ struct MediaGallery: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var scale
     @State private var live: URL?
+    @State private var saving: Int?
+    @State private var export: OriginalImageExport?
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
@@ -99,10 +116,44 @@ struct MediaGallery: View {
             .background(Color.black).navigationTitle("\(selection + 1) / \(pictures.count)").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                if let url = pictures[selection].live { ToolbarItem { Button("播放实况", systemImage: "livephoto") { live = url } } }
-                if !pictures[selection].original.isFileURL { ToolbarItem { ShareLink(item: pictures[selection].original) } }
+                ToolbarItem {
+                    if saving != nil { ProgressView().accessibilityLabel("正在准备原图") }
+                    else { Button("保存原图到文件", systemImage: "square.and.arrow.down") { saving = selection } }
+                }
+                if let url = pictures[selection].live { ToolbarItem { Button("播放实况", systemImage: "livephoto") { live = url }.disabled(saving != nil) } }
+                if !pictures[selection].original.isFileURL { ToolbarItem { ShareLink(item: pictures[selection].original).disabled(saving != nil) } }
             }
         }.preferredColorScheme(.dark).sheet(isPresented: Binding(get: { live != nil }, set: { if !$0 { live = nil } })) { if let live { MovieScreen(url: live) } }
+        .sheet(item: $export) { item in ImageExportPicker(item: item) { export = nil } }
+        .alert("无法保存原图", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) { Button("好") {} } message: { Text(saveError ?? "") }
+        .onChange(of: selection) { _, _ in saving = nil }
+        .task(id: saving) {
+            guard let index = saving else { return }
+            do {
+                let item = try await ImagePipeline.shared.originalForExport(pictures[index].original, number: index + 1)
+                try Task.checkCancellation()
+                if selection == index { export = item }
+            } catch { if !Task.isCancelled { saveError = error.localizedDescription } }
+            if !Task.isCancelled { saving = nil }
+        }
+    }
+}
+
+private struct ImageExportPicker: UIViewControllerRepresentable {
+    let item: OriginalImageExport
+    let finished: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [item.file], asCopy: true)
+        picker.delegate = context.coordinator; return picker
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let finished: () -> Void
+        init(finished: @escaping () -> Void) { self.finished = finished }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finished() }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finished() }
     }
 }
 

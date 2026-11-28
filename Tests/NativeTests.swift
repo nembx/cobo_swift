@@ -179,19 +179,68 @@ final class NativeTests: XCTestCase {
         try await assertVerificationLink("sinaweibo://browser/close", opens: LoginNavigation.mobileHome.absoluteString)
     }
 
-    @MainActor private func assertVerificationLink(_ link: String, opens expected: String) async throws {
+    @MainActor func testBlockedLoginRedirectOffersRecoveryWithoutLeavingVerification() async throws {
+        try await assertVerificationLink("https://example.invalid/return?example=private-example", opens: nil)
+    }
+
+    @MainActor func testLoginCanVisitSinaPassportAndReturnToMobileSite() async throws {
+        let passport = try XCTUnwrap(URL(string: "https://passport.sina.cn/"))
+        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: .zero, configuration: config)
+        let coordinator = LoginWebView.Coordinator(ready: { XCTFail("仅访问通行证页面不代表已登录") }, failed: { XCTFail($0) })
+        coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
+        defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
+        for page in [LoginNavigation.entry, passport, LoginNavigation.mobileHome] {
+            web.loadSimulatedRequest(URLRequest(url: page), responseHTML: "<p>验证流程</p>")
+            let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", page as NSURL), object: web)
+            guard await XCTWaiter.fulfillment(of: [loaded], timeout: 10) == .completed else { return XCTFail("未到达测试站点 \(page.host ?? "")") }
+        }
+    }
+
+    func testSinaPassportIsOnlyAWebNavigationDestination() throws {
+        let passport = try XCTUnwrap(URL(string: "https://passport.sina.cn:443/"))
+        XCTAssertTrue(LoginNavigation.allowsWebNavigation(passport))
+        for address in ["http://passport.sina.cn/", "https://passport.sina.cn:8443/", "https://user@passport.sina.cn/", "https://www.sina.cn/", "https://sub.passport.sina.cn/"] {
+            XCTAssertFalse(LoginNavigation.allowsWebNavigation(URL(string: address)), address)
+        }
+        XCTAssertFalse(LoginNavigation.landing(passport))
+        XCTAssertNil(LoginNavigation.verificationAction(URL(string: "sinaweibo://browser/close"), from: passport))
+    }
+
+    @MainActor func testManualRecoveryVisitsMobileSiteOnceWithoutResubmittingLogin() {
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
         let web = LoginRequestRecorder(frame: .zero, configuration: config)
-        let opened = expectation(description: "在当前登录页继续官方验证流程")
-        web.onRequest = { request in XCTAssertEqual(request.url?.absoluteString, expected); opened.fulfill() }
-        let coordinator = LoginWebView.Coordinator(ready: { XCTFail("验证前不能登录") }, failed: { XCTFail($0) })
+        var requests: [URLRequest] = []
+        web.onRequest = { requests.append($0) }
+        let coordinator = LoginWebView.Coordinator(ready: { XCTFail("打开移动站不等于登录成功") }, failed: { XCTFail($0) })
+        let recovery = LoginNavigation.Visit(page: .mobileHome)
+        coordinator.load(recovery, in: web); coordinator.load(recovery, in: web)
+        coordinator.load(LoginNavigation.Visit(page: .signIn), in: web)
+        XCTAssertEqual(requests.map(\.url), [LoginNavigation.mobileHome, LoginNavigation.entry])
+        XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "GET" && $0.httpBody == nil })
+    }
+
+    @MainActor private func assertVerificationLink(_ link: String, opens expected: String?) async throws {
+        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+        let web = LoginRequestRecorder(frame: .zero, configuration: config)
+        let handled = expectation(description: "处理验证跳转或提示如何继续")
+        web.onRequest = { request in
+            guard let expected else { return XCTFail("不应加载被拒绝的地址") }
+            XCTAssertEqual(request.url?.absoluteString, expected); handled.fulfill()
+        }
+        let coordinator = LoginWebView.Coordinator(ready: { XCTFail("验证前不能登录") }, failed: { message in
+            guard expected == nil else { return XCTFail(message) }
+            XCTAssertTrue(message.contains("继续到微博移动站")); XCTAssertFalse(message.contains("private-example"))
+            handled.fulfill()
+        })
         coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
         defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
         web.loadSimulatedRequest(URLRequest(url: LoginNavigation.entry), responseHTML: "<html><body>验证</body></html>")
         let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", LoginNavigation.entry as NSURL), object: web)
         guard await XCTWaiter.fulfillment(of: [loaded], timeout: 60) == .completed else { return XCTFail("模拟登录页未就绪") }
         _ = try await web.callAsyncJavaScript("location.href = link; return true", arguments: ["link": link], in: nil, contentWorld: .page)
-        await fulfillment(of: [opened], timeout: 10)
+        await fulfillment(of: [handled], timeout: 10)
+        if expected == nil { XCTAssertEqual(web.url, LoginNavigation.entry) }
     }
 
     @MainActor func testMobileLandingRechecksWhenWebKitFinishesWritingTheCookie() async throws {

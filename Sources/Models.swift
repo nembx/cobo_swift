@@ -82,6 +82,22 @@ struct Author: Codable, Hashable, Identifiable {
     }
 }
 
+struct ProfileInfo {
+    let author: Author, bio: String, friends: String, fans: String
+    let posts: String?
+    var following: Bool
+
+    init?(_ info: JSONObject, for uid: String) {
+        author = Author(info)
+        guard !uid.isEmpty, author.id == uid else { return nil }
+        bio = Markup.text(info.string("description"))
+        friends = info.string("follow_count").nonempty ?? info.string("friends_count")
+        fans = info.string("followers_count_str").nonempty ?? info.string("followers_count")
+        posts = info.string("statuses_count").nonempty
+        following = info.int("following") > 0
+    }
+}
+
 struct Picture: Codable, Hashable {
     let thumbnail: URL, original: URL
     let live: URL?

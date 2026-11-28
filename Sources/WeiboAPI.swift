@@ -161,8 +161,8 @@ actor WeiboAPI {
 
     func profile(_ author: Author) async throws -> ProfileInfo {
         let info = try await request("api/container/getIndex", query: ["type": "uid", "value": author.id]).object("data").object("userInfo")
-        let fetched = Author(info); guard fetched.id == author.id else { throw ServiceError.invalid }
-        return ProfileInfo(author: fetched, bio: Markup.text(info.string("description")), friends: info.string("follow_count").nonempty ?? info.string("friends_count"), fans: info.string("followers_count_str").nonempty ?? info.string("followers_count"), following: info.int("following") > 0)
+        guard let profile = ProfileInfo(info, for: author.id) else { throw ServiceError.invalid }
+        return profile
     }
 
     func follow(_ uid: String, enabled: Bool) async throws {

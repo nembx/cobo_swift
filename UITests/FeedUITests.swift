@@ -21,6 +21,28 @@ final class FeedUITests: XCTestCase {
         return app
     }
 
+    @MainActor func testPublicLoginMethodSwitchWithoutSendingSMS() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["COBO_LIVE_LOGIN_PAGE"] == "1", "仅在显式检查微博公开登录页时联网")
+        let app = fixtureApp()
+        app.buttons["dock-profile"].tap()
+        app.buttons["登录微博"].tap()
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        func method(_ labels: [String]) -> XCUIElement {
+            page.links.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        }
+        let password = method(["账号密码登录", "账号登录"]), sms = method(["短信验证登录", "验证码登录"])
+        guard password.waitForExistence(timeout: 45), sms.exists else {
+            return XCTFail("官方登录页未显示密码和验证码两种登录方式")
+        }
+        password.tap()
+        XCTAssertTrue(page.secureTextFields.firstMatch.waitForExistence(timeout: 8))
+        sms.tap()
+        XCTAssertTrue(page.textFields["手机号"].waitForExistence(timeout: 8))
+        XCTAssertTrue(page.textFields["验证码"].waitForExistence(timeout: 8))
+        XCTAssertFalse(page.secureTextFields.firstMatch.exists)
+    }
+
     @MainActor func testDetailBookmarkAndGallery() {
         let app = fixtureApp()
         app.buttons["open-post-1000"].tap()

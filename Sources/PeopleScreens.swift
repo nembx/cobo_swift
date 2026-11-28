@@ -1,10 +1,5 @@
 import SwiftUI
 
-struct ProfileInfo {
-    let author: Author, bio: String, friends: String, fans: String
-    var following: Bool
-}
-
 enum PeopleSource: Hashable {
     case search(String), relations(String, followers: Bool)
     var title: String {
@@ -18,11 +13,16 @@ struct ProfileHeader: View {
     @State private var info: ProfileInfo?
     @State private var error: String?
     @State private var busy = false
+    @State private var reloadID = UUID()
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 RemoteImage(url: info?.author.avatar ?? author.avatar, pixels: 180, symbol: "person.fill").frame(width: 56, height: 56).clipShape(Circle())
-                Text(info?.author.name ?? author.name).font(.title3.bold())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(info?.author.name ?? author.name).font(.title3.bold())
+                    if author.id == client.uid { Text("UID · \(author.id)").font(.footnote).foregroundStyle(.secondary) }
+                    if let posts = info?.posts { Text("微博 \(posts)").font(.footnote).foregroundStyle(.secondary) }
+                }
             }
             if let info {
                 if !info.bio.isEmpty { Text(info.bio).font(.callout) }
@@ -32,11 +32,12 @@ struct ProfileHeader: View {
                     if author.id != client.uid { Button(info.following ? "取消关注" : "关注博主") { changeFollow() }.disabled(busy) }
                 }.font(.subheadline).buttonStyle(.bordered)
             }
-            if let error { Text(error).font(.caption); Button("重新加载资料") { Task { await load() } }.buttonStyle(.borderless) }
-        }.padding(.vertical, 6).task { await load() }
+            if let error { Text(error).font(.caption); Button("重新加载资料") { self.error = nil; reloadID = UUID() }.buttonStyle(.borderless) }
+            else if info == nil { ProgressView("正在加载资料").font(.caption) }
+        }.padding(.vertical, 6).task(id: reloadID) { await load() }
     }
     private func load() async {
-        do { info = try await client.api.profile(author); error = nil }
+        do { let result = try await client.api.profile(author); try Task.checkCancellation(); info = result; error = nil }
         catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
     private func changeFollow() {
