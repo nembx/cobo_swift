@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           simulator=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone")) | .udid] | first // error("No available iPhone simulator")')
-          xcodebuild -quiet test -project CoboNative.xcodeproj -scheme CoboNative \
+          xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
             -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
             -skip-testing:CoboNativeUITests/FeedUITests/testFeedScrollPerformance || {
@@ -34,6 +34,19 @@ jobs:
               xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/tests.xcresult" || true
               exit "$status"
             }
+      - name: Collect failed simulator diagnostics
+        if: failure()
+        run: |
+          if [[ -d "$RUNNER_TEMP/tests.xcresult" ]]; then
+            ditto -c -k --keepParent "$RUNNER_TEMP/tests.xcresult" "$RUNNER_TEMP/tests.xcresult.zip"
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: failure()
+        with:
+          name: simulator-failure-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tests.xcresult.zip
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Build IPA, debug symbols and checksums
         env:
           BUILD_NUMBER: ${{ github.run_number }}
