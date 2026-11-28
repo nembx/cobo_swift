@@ -27,9 +27,17 @@ final class DockUITests: XCTestCase {
         feed.tap(); XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
         app.buttons["dock-shortcut"].tap(); XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 5))
         let image = XCTAttachment(screenshot: app.screenshot()); image.name = "COBO 三段式底栏"; image.lifetime = .keepAlways; add(image)
-        app.buttons["dock-publish"].tap(); XCTAssertTrue(app.navigationBars["微博官方登录"].waitForExistence(timeout: 5))
-        app.buttons["取消"].tap(); profile.tap(); app.buttons["自定义底栏"].tap()
-        XCTAssertTrue(app.navigationBars["自定义底栏"].waitForExistence(timeout: 5))
+        profile.tap()
+        XCTAssertTrue(app.navigationBars["我"].waitForExistence(timeout: 10))
+        app.buttons["自定义底栏"].tap()
+        let settings = app.navigationBars["自定义底栏"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        app.buttons["dock-publish"].tap()
+        let login = app.navigationBars["微博官方登录"]
+        XCTAssertTrue(login.waitForExistence(timeout: 10))
+        login.buttons["取消"].tap()
+        XCTAssertTrue(login.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
     }
 
     @MainActor func testCustomOrderAndPinnedShortcut() throws {
