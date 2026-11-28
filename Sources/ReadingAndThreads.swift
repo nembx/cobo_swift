@@ -52,7 +52,7 @@ struct CommentLine<Actions: View>: View {
                 .accessibilityLabel(reaction.liked ? "取消评论点赞" : "点赞评论").disabled(client.pendingLikes.contains(comment.id))
             }.buttonStyle(.borderless).font(.subheadline)
             if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
-        }.padding(.vertical, 4)
+        }.coboReadingCard()
     }
 }
 

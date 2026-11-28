@@ -1,34 +1,39 @@
 import SwiftUI
 
 struct HomeScreen: View {
-    @Environment(Client.self) private var client
+    @Binding var refresh: UUID?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var feed = Feed.recommended
-    @State private var compose = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("时间线", selection: $feed) {
-                ForEach([Feed.recommended, .following, .circle], id: \.self) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
-            FeedScreen(feed: feed).id(feed)
-        }
+        FeedScreen(feed: feed, refresh: $refresh).id(feed)
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
         }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("写微博", systemImage: "square.and.pencil") { if client.signedIn { compose = true } else { client.loginSheet = true } } } }
-        .sheet(isPresented: $compose) { Composer(action: .publish) }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
+                else { channels.pickerStyle(.segmented).fixedSize() }
+            }
+            ToolbarItem(placement: .primaryAction) { NavigationLink(value: Route.discover) { Label("搜索与发现", systemImage: "magnifyingglass") } }
+        }
+    }
+
+    private var channels: some View {
+        Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following, .circle], id: \.self) { Text($0.title).tag($0) } }
     }
 }
 
 struct FeedScreen: View {
     let feed: Feed
+    var refresh: Binding<UUID?> = .constant(nil)
     @Environment(Client.self) private var client
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
-            PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
-                if case .user(let author) = feed { ProfileHeader(author: author) }
+            PagedList(empty: "没有找到微博", refresh: refresh, restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
+                if case .user(let author) = feed { ProfileHeader(author: author).coboReadingCard() }
             } row: { PostRow(original: $0) }
                 .accessibilityIdentifier("post-list")
         }
@@ -51,13 +56,15 @@ struct PostRow: View {
             }
             PostMedia(bodyContent: post.body.pictures.isEmpty && post.body.video == nil ? post.quote ?? post.body : post.body)
             Button { navigate(.post(post)) } label: {
-                HStack(spacing: 20) {
+                HStack {
                     Label("\(post.reposts)", systemImage: "arrowshape.turn.up.right")
+                    Spacer()
                     Label("\(post.comments)", systemImage: "bubble.right")
-                    Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart")
-                }.font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart").foregroundStyle(post.liked ? Color.pink : .secondary)
+                }.font(.footnote).monospacedDigit().foregroundStyle(.secondary).padding(.top, 3).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
-        }.padding(.vertical, 6)
+        }.coboReadingCard()
         .contextMenu {
             ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }
@@ -85,7 +92,8 @@ struct AuthorLine: View {
 struct QuoteText: View {
     let quote: PostBody, limit: Int?
     var body: some View {
-        Text("@\(quote.author.name)：\(quote.text)").lineLimit(limit).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        (Text("@\(quote.author.name)  ").fontWeight(.semibold) + Text(quote.text)).lineLimit(limit).font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(CoboDesign.canvas, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -127,8 +135,13 @@ struct DiscoverScreen: View {
     var body: some View {
         PagedList(empty: "暂无热搜", fetch: { _ in
             let terms = try await client.api.trends(); return Page(items: terms.enumerated().map { Trend(rank: $0.offset + 1, id: $0.element) }, next: nil)
-        }) { Text("实时热搜").font(.headline) } row: { item in
-            Button { navigate(.search(item.id)) } label: { HStack { Text("\(item.rank)").monospacedDigit().foregroundStyle(.secondary); Text(item.id) } }.buttonStyle(.plain)
+        }) { Label("实时热搜", systemImage: "flame.fill").font(.headline).padding(.vertical, 4).listRowBackground(Color.clear).listRowSeparator(.hidden) } row: { item in
+            Button { navigate(.search(item.id)) } label: {
+                HStack(spacing: 12) {
+                    Text("\(item.rank)").font(.headline.monospacedDigit()).foregroundStyle(item.rank <= 3 ? Color.orange : .secondary).frame(minWidth: 26)
+                    Text(item.id); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).coboReadingCard()
         }
         .navigationTitle("发现").searchable(text: $text, prompt: "搜索微博或话题").onSubmit(of: .search, submit)
     }

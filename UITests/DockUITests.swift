@@ -1,0 +1,45 @@
+import XCTest
+
+final class DockUITests: XCTestCase {
+    @MainActor private func launch(order: String = "messages,feed,profile,publish", shortcut: String = "refresh", appearance: String = "light") throws -> XCUIApplication {
+        let app = XCUIApplication()
+        let stories = [("城市散步", "拐过巷口，旧书店今天开了窗。沿河走了一站，终于找到那棵刚开始变黄的银杏。"), ("岛屿电台", "给周末留一小时空白：把手机收进口袋，只带一本书和一杯咖啡。"), ("窗边手记", "雨停后街道安静了许多。路面反射着灯光，这个时候最适合出门散步。"), ("观鸟日历", "早晨的河岸有了新访客，停下来听，比走得快更容易发现它们。"), ("山野笔记", "从树林走出来时，远处的山脊正好被云勾出一道轮廓。")]
+        let cards: [[String: Any]] = stories.enumerated().map { index, story in
+            var post: [String: Any] = ["id": String(720 + index), "user": ["id": String(7 + index), "screen_name": story.0], "text": story.1, "source": "周末手记", "comments_count": 6 + index, "attitudes_count": 23 + index, "reposts_count": 2 + index]
+            if index == 1 { post["retweeted_status"] = ["user": ["id": "16", "screen_name": "慢读俱乐部"], "text": "今天读了什么？"] }
+            return ["mblog": post]
+        }
+        let routes = ["/api/container/getIndex": try JSONSerialization.data(withJSONObject: ["ok": 1, "data": ["cards": cards]])]
+        app.launchEnvironment["COBO_UI_RESPONSES"] = String(decoding: try JSONEncoder().encode(routes), as: UTF8.self)
+        app.launchArguments = ["-dock.order", order, "-dock.shortcut", shortcut, "-appearance", appearance]
+        app.launch()
+        XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 12))
+        return app
+    }
+
+    @MainActor func testDockDestinationsAndIndependentStacks() throws {
+        let app = try launch()
+        let messages = app.buttons["dock-messages"], feed = app.buttons["dock-feed"], profile = app.buttons["dock-profile"]
+        XCTAssertLessThan(messages.frame.midX, feed.frame.midX); XCTAssertLessThan(feed.frame.midX, profile.frame.midX)
+        app.buttons["搜索与发现"].tap()
+        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
+        messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
+        feed.tap(); XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
+        app.buttons["dock-shortcut"].tap(); XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 5))
+        let image = XCTAttachment(screenshot: app.screenshot()); image.name = "COBO 三段式底栏"; image.lifetime = .keepAlways; add(image)
+        app.buttons["dock-publish"].tap(); XCTAssertTrue(app.navigationBars["微博官方登录"].waitForExistence(timeout: 5))
+        app.buttons["取消"].tap(); profile.tap(); app.buttons["自定义底栏"].tap()
+        XCTAssertTrue(app.navigationBars["自定义底栏"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testCustomOrderAndPinnedShortcut() throws {
+        let app = try launch(order: "publish,profile,feed,messages", shortcut: "discover", appearance: "dark")
+        let publish = app.buttons["dock-publish"], profile = app.buttons["dock-profile"], feed = app.buttons["dock-feed"], messages = app.buttons["dock-messages"]
+        XCTAssertLessThan(publish.frame.midX, profile.frame.midX); XCTAssertLessThan(feed.frame.midX, messages.frame.midX)
+        let image = XCTAttachment(screenshot: app.screenshot()); image.name = "COBO 夜间自定义底栏"; image.lifetime = .keepAlways; add(image)
+        messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
+        app.buttons["dock-shortcut"].tap(); XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
+        app.buttons["dock-shortcut"].press(forDuration: 1)
+        app.buttons["本地收藏"].tap(); XCTAssertTrue(app.navigationBars["本地收藏"].waitForExistence(timeout: 5))
+    }
+}

@@ -27,7 +27,7 @@ struct DetailScreen: View {
                     Button { write(.comment(post)) } label: { Label("\(post.comments)", systemImage: "bubble.right") }.accessibilityLabel("写评论")
                     Spacer()
                     Button { like() } label: { Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart") }.accessibilityLabel(post.liked ? "取消点赞" : "点赞").disabled(busy)
-                }.buttonStyle(.bordered)
+                }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44).coboGlass(in: Capsule())
                 HStack {
                     NavigationLink(value: Route.reposts(post)) { Label("转发列表", systemImage: "list.bullet") }
                     Spacer(); ReadingButton(post: post)
@@ -36,7 +36,7 @@ struct DetailScreen: View {
                     Text(notice).font(.footnote).foregroundStyle(.secondary)
                     Button("重新加载正文") { Task { await load() } }.buttonStyle(.borderless)
                 }
-            }.padding(.vertical, 6)
+            }.coboReadingCard()
             Picker("评论排序", selection: $order) { ForEach(CommentOrder.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
         } row: { reply in
             CommentLine(comment: reply) {

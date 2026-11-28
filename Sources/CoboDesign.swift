@@ -1,0 +1,42 @@
+import SwiftUI
+
+enum CoboDesign {
+    static let canvas = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+}
+
+private struct FloatingSurface<Outline: InsettableShape>: ViewModifier {
+    let outline: Outline
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(CoboDesign.surface, in: outline).overlay { outline.strokeBorder(.secondary.opacity(0.45), lineWidth: 1).allowsHitTesting(false) }
+        } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26, *) {
+                content.glassEffect(.regular, in: outline)
+            } else {
+                legacy(content)
+            }
+            #else
+            legacy(content)
+            #endif
+        }
+    }
+
+    private func legacy(_ content: Content) -> some View {
+        content.background(.regularMaterial, in: outline).overlay { outline.strokeBorder(.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+extension View {
+    func coboGlass(in outline: some InsettableShape) -> some View { modifier(FloatingSurface(outline: outline)) }
+
+    func coboReadingCard() -> some View {
+        padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(CoboDesign.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+}

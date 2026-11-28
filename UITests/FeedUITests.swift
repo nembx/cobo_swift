@@ -30,7 +30,7 @@ final class FeedUITests: XCTestCase {
         app.buttons["查看第 1 张图片"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["1 / 1"].waitForExistence(timeout: 3))
         app.buttons["关闭"].tap()
-        app.tabBars.buttons["我"].tap()
+        app.buttons["dock-profile"].tap()
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "本地收藏（1）")).firstMatch.tap()
         XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 3))
     }
@@ -55,7 +55,7 @@ final class FeedUITests: XCTestCase {
         app.buttons["open-post-1000"].tap(); app.buttons["加入稍后再看"].tap()
         app.buttons["open-thread-1"].tap()
         XCTAssertTrue(app.staticTexts["回复正文"].waitForExistence(timeout: 4))
-        app.tabBars.buttons["我"].tap()
+        app.buttons["dock-profile"].tap()
         XCTAssertFalse(app.buttons["体验离线示例"].exists)
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "稍后再看（1）")).firstMatch.tap()
         app.buttons["reading-1000"].tap()

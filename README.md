@@ -4,6 +4,16 @@
 
 **[下载最新 Release](https://github.com/nembx/cobo_swift/releases/latest)** · [查看构建状态](https://github.com/nembx/cobo_swift/actions/workflows/release.yml) · [功能与使用说明](docs/native-client.md)
 
+## 界面预览
+
+左侧圆钮点按回到顶部刷新，长按打开搜索或收藏；中间胶囊切换「消息 / 微博 / 我」，右侧加号写微博。在「我 → 显示 → 自定义底栏」可以更改左键功能、拖动按钮换位。iOS 26 及以上使用苹果原生液态玻璃；旧系统回退到系统材质。微博内容卡片保持不透明。
+
+| 默认底栏 · 浅色 | 自定义底栏 · 深色 |
+| --- | --- |
+| <img src="docs/dock-light.png" width="245" alt="浅色首页，左右独立圆钮，中间是消息、微博和我"> | <img src="docs/dock-dark.png" width="245" alt="深色首页，左钮设为搜索，消息移到右侧"> |
+
+截图来自 iPhone 模拟器，内容为 UI 测试数据。
+
 ## 下载与安装
 
 - `cobo_swift-unsigned.ipa` 是 **未签名的真机安装包**；请用自己的 Apple 签名安装，或在 Xcode 打开 `CoboNative.xcodeproj`，选择 Team 后直接运行。首个历史版本 `build-1` 的附件以 `CoboNative` 命名。

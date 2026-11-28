@@ -10,6 +10,13 @@ struct AccountScreen: View {
     var body: some View {
         Form {
             Section("账号") {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(client.signedIn ? "我的账号" : "游客").font(.title3.bold())
+                        Text(client.uid.map { "UID · \($0)" } ?? "收藏、浏览历史与稍后再看保存在本机").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical, 4)
                 if let uid = client.uid {
                     NavigationLink(value: Route.author(Author(["id": uid, "screen_name": "我的微博"]))) { Label("我的微博 · \(uid)", systemImage: "person.crop.circle") }
                     Button("退出登录", role: .destructive) { confirmLogout = true }
@@ -23,6 +30,7 @@ struct AccountScreen: View {
             }
             Section("显示") {
                 Picker("外观", selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }
+                NavigationLink { DockSettings() } label: { Label("自定义底栏", systemImage: "slider.horizontal.3") }
             }
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
@@ -40,7 +48,7 @@ struct LibraryScreen: View {
     @State private var clear = false
     var body: some View {
         let items = saved ? client.library.saved : client.library.history
-        List(items) { post in PostRow(original: post) }.listStyle(.plain)
+        List(items) { post in PostRow(original: post) }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
             .overlay { if items.isEmpty { ContentUnavailableView(saved ? "暂无收藏" : "暂无浏览记录", systemImage: saved ? "bookmark" : "clock") } }
             .navigationTitle(saved ? "本地收藏" : "浏览历史")
             .toolbar { if !saved && !items.isEmpty { Button("清空", role: .destructive) { clear = true } } }
@@ -54,9 +62,14 @@ struct InboxScreen: View {
         Group {
             if client.signedIn {
                 PagedList(empty: "暂时没有私信", fetch: { try await client.api.inbox($0) }) { EmptyView() } row: { item in
-                    NavigationLink(value: Route.chat(item)) { VStack(alignment: .leading) { Text(item.name).font(.headline); Text(item.excerpt).lineLimit(2).foregroundStyle(.secondary) } }
+                    NavigationLink(value: Route.chat(item)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.isGroup ? "person.2.fill" : "bubble.left.fill").foregroundStyle(.tint).frame(width: 40, height: 40).background(CoboDesign.canvas, in: Circle()).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) { Text(item.name).font(.headline); Text(item.excerpt).font(.subheadline).lineLimit(2).foregroundStyle(.secondary) }
+                        }
+                    }.coboReadingCard()
                 }
-            } else { LoginPrompt() }
+            } else { LoginPrompt(title: "登录后查看消息", symbol: "bubble.left.and.bubble.right").frame(maxWidth: .infinity, maxHeight: .infinity).background(CoboDesign.canvas) }
         }.navigationTitle("消息")
     }
 }

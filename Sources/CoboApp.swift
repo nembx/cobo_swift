@@ -15,12 +15,7 @@ struct CoboApp: App {
             @Bindable var client = client
             Group {
                 if client.ready {
-                    TabView {
-                        NavRoot { HomeScreen() }.tabItem { Label("微博", systemImage: "rectangle.stack") }
-                        NavRoot { DiscoverScreen() }.tabItem { Label("发现", systemImage: "magnifyingglass") }
-                        NavRoot { InboxScreen() }.tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right") }
-                        NavRoot { AccountScreen() }.tabItem { Label("我", systemImage: "person.crop.circle") }
-                    }.id(client.identity)
+                    CoboTabShell().id(client.identity)
                 } else { ProgressView("正在准备微博…") }
             }
             .environment(client).task { await client.start() }
@@ -31,7 +26,7 @@ struct CoboApp: App {
     }
 }
 
-enum Route: Hashable { case post(Post), author(Author), search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), reposts(Post), chat(Conversation) }
+enum Route: Hashable { case post(Post), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), reposts(Post), chat(Conversation) }
 private struct NavigateKey: EnvironmentKey { static let defaultValue: (Route) -> Void = { _ in } }
 extension EnvironmentValues {
     var navigate: (Route) -> Void {
@@ -42,8 +37,8 @@ extension EnvironmentValues {
 
 struct NavRoot<Root: View>: View {
     @Environment(Client.self) private var client
+    @Binding var path: [Route]
     @ViewBuilder let root: () -> Root
-    @State private var path: [Route] = []
     var body: some View {
         NavigationStack(path: $path) {
             root().navigationDestination(for: Route.self) { route in
@@ -51,6 +46,7 @@ struct NavRoot<Root: View>: View {
                 case .post(let post): DetailScreen(initial: post)
                 case .author(let author): FeedScreen(feed: .user(author)).navigationTitle(author.name)
                 case .search(let term): SearchScreen(term: term)
+                case .discover: DiscoverScreen()
                 case .people(let source): PeopleScreen(source: source).navigationTitle(source.title)
                 case .saved: LibraryScreen(saved: true)
                 case .history: LibraryScreen(saved: false)
@@ -67,11 +63,13 @@ struct NavRoot<Root: View>: View {
 
 struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
+    var refresh: Binding<UUID?> = .constant(nil)
     var restore: (() async -> Page<Item>?)? = nil
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
     @State private var pager = Pager<Item>()
+    @State private var scrollReset: UUID?
     @Environment(Client.self) private var client
 
     var body: some View {
@@ -91,9 +89,14 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
                 if pager.started { ContentUnavailableView(empty, systemImage: "tray") }
                 else { ProgressView().frame(maxWidth: .infinity) }
             }
-        }.listStyle(.plain).refreshable { await pager.load(first: true, fetch: fetch) }
-        .task {
-            if !pager.started {
+        }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas).id(scrollReset)
+        .refreshable { await pager.load(first: true, fetch: fetch) }
+        .task(id: refresh.wrappedValue) {
+            if let request = refresh.wrappedValue {
+                scrollReset = request
+                await pager.load(first: true, fetch: fetch)
+                if !Task.isCancelled, refresh.wrappedValue == request { refresh.wrappedValue = nil }
+            } else if !pager.started {
                 await pager.load(first: true) { cursor in
                     if let saved = await restore?() { return saved }
                     return try await fetch(cursor)
@@ -104,10 +107,11 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
 }
 
 struct LoginPrompt: View {
+    var title = "需要微博账号", symbol = "person.crop.circle"
     @Environment(Client.self) private var client
     var body: some View {
         ContentUnavailableView {
-            Label("需要微博账号", systemImage: "person.crop.circle")
+            Label(title, systemImage: symbol)
         } description: {
             Text("在微博官方页面登录后即可继续。")
         } actions: {
