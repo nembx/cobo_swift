@@ -4,64 +4,114 @@ import SwiftUI
 private struct WriteSheet: Identifiable { let id = UUID(), action: Writing }
 
 struct DetailScreen: View {
+    private enum Activity: String, CaseIterable { case comments = "评论", reposts = "转发" }
     let initial: Post
     @Environment(Client.self) private var client
+    @Environment(\.navigate) private var navigate
     @State private var fresh: Post?
     @State private var notice: String?
     @State private var writeSheet: WriteSheet?
     @State private var order = CommentOrder.hot
-    @State private var refreshID = UUID()
+    @State private var activity = Activity.comments
+    @State private var comments = Pager<Reply>()
+    @State private var reposts = Pager<Post>()
     @State private var busy = false
     private var post: Post { client.changedPosts[initial.id] ?? fresh ?? initial }
 
     var body: some View {
-        PagedList(empty: "还没有评论", fetch: { try await client.api.comments(post, order: order, cursor: $0) }) {
+        List {
             VStack(alignment: .leading, spacing: 12) {
-                AuthorLine(author: post.body.author, subtitle: [post.created, post.source].filter { !$0.isEmpty }.joined(separator: " · "))
+                AuthorLine(author: post.body.author, timestamp: post.created, subtitle: post.source)
                 Text(post.body.detailText).textSelection(.enabled)
                 PostMedia(bodyContent: post.body)
-                if let quote = post.quote { QuoteText(quote: quote, limit: nil); PostMedia(bodyContent: quote) }
-                HStack {
-                    Button { write(.repost(post)) } label: { Label("\(post.reposts)", systemImage: "arrowshape.turn.up.right") }.accessibilityLabel("转发微博")
-                    Spacer()
-                    Button { write(.comment(post)) } label: { Label("\(post.comments)", systemImage: "bubble.right") }.accessibilityLabel("写评论")
-                    Spacer()
-                    Button { like() } label: { Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart") }.accessibilityLabel(post.liked ? "取消点赞" : "点赞").disabled(busy)
-                }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44).coboGlass(in: Capsule())
-                HStack {
-                    NavigationLink(value: Route.reposts(post)) { Label("转发列表", systemImage: "list.bullet") }
-                    Spacer(); ReadingButton(post: post)
-                }.buttonStyle(.borderless).font(.subheadline)
+                if let quote = post.quote { QuoteBlock(quote: quote, limit: nil) }
                 if let notice {
                     Text(notice).font(.footnote).foregroundStyle(.secondary)
                     Button("重新加载正文") { Task { await load() } }.buttonStyle(.borderless)
                 }
             }.coboReadingCard()
-            Picker("评论排序", selection: $order) { ForEach(CommentOrder.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
-        } row: { reply in
-            CommentLine(comment: reply) {
-                let count = max(reply.replyCount, client.threadCounts[reply.id] ?? 0)
-                NavigationLink(value: Route.thread(post, reply)) { Text(count > 0 ? "查看 \(count) 条回复" : "回复评论") }
-                    .accessibilityIdentifier("open-thread-" + reply.id)
+            activityHeader
+            if activity == .comments {
+                PagedRows(pager: comments, empty: "还没有评论", fetch: fetchComments) { reply in
+                    CommentLine(comment: reply) {
+                        let count = max(reply.replyCount, client.threadCounts[reply.id] ?? 0)
+                        Button(count > 0 ? "查看 \(count) 条回复" : "回复评论") { navigate(.thread(post, reply)) }
+                            .foregroundStyle(.secondary).accessibilityIdentifier("open-thread-" + reply.id)
+                    }
+                }
+            } else {
+                PagedRows(pager: reposts, empty: "还没有转发", fetch: fetchReposts) { PostRow(original: $0) }
             }
-        }.id("\(order.rawValue)-\(refreshID)")
+        }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+        .refreshable { await loadActivity() }
+        .task(id: activity == .comments ? ObjectIdentifier(comments) : ObjectIdentifier(reposts)) {
+            if !(activity == .comments ? comments.started : reposts.started) { await loadActivity() }
+        }
         .navigationTitle("微博正文").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                let saved = client.library.saved.contains { $0.id == initial.id }
-                Button(saved ? "取消本地收藏" : "本地收藏", systemImage: saved ? "bookmark.fill" : "bookmark") { client.bookmark(post) }
-                ShareLink(item: post.permalink)
+            ToolbarItem(placement: .primaryAction) {
+                Menu("更多操作", systemImage: "ellipsis.circle") {
+                    ReadingButton(post: post); ShareLink(item: post.permalink)
+                }.accessibilityIdentifier("detail-more")
             }
         }
         .task { client.opened(post); await load() }
         .sheet(item: $writeSheet) { item in
             Composer(action: item.action, onSent: {
                 var updated = post
-                if case .comment = item.action { updated.comments += 1; order = .time }
-                if case .repost = item.action { updated.reposts += 1 }
-                client.changedPosts[updated.id] = updated; refreshID = UUID()
+                if case .comment = item.action { updated.comments += 1; order = .time; comments = Pager(); activity = .comments }
+                if case .repost = item.action { updated.reposts += 1; reposts = Pager(); activity = .reposts }
+                client.changedPosts[updated.id] = updated
             })
         }
+    }
+
+    private var activityHeader: some View {
+        HStack(spacing: 18) {
+            ForEach(Activity.allCases, id: \.self) { tab in
+                Button { activity = tab } label: {
+                    Text(tab.rawValue).font(.subheadline.weight(activity == tab ? .bold : .regular))
+                        .foregroundStyle(activity == tab ? Color.primary : .secondary).frame(minWidth: 44, minHeight: 44)
+                        .overlay(alignment: .bottom) { if activity == tab { Capsule().fill(.tint).frame(width: 22, height: 3) } }
+                }.accessibilityAddTraits(activity == tab ? .isSelected : []).accessibilityIdentifier(tab == .comments ? "detail-comments" : "detail-reposts")
+            }
+            Spacer()
+            if activity == .comments {
+                Menu {
+                    Picker("评论排序", selection: Binding(get: { order }, set: { if order != $0 { order = $0; comments = Pager() } })) {
+                        ForEach(CommentOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                } label: { Label(order.rawValue, systemImage: "arrow.up.arrow.down").font(.subheadline) }
+                .accessibilityLabel("评论排序").accessibilityValue(order.rawValue)
+            }
+        }.buttonStyle(.plain).listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+
+    private var actionBar: some View {
+        let saved = client.library.saved.contains { $0.id == post.id }
+        return HStack(spacing: 0) {
+            actionButton("转发微博", "arrowshape.turn.up.right", count: post.reposts) { write(.repost(post)) }
+            actionButton("写评论", "bubble.right", count: post.comments) { write(.comment(post)) }
+            actionButton(saved ? "取消本地收藏" : "本地收藏", saved ? "bookmark.fill" : "bookmark", active: saved) { client.bookmark(post) }
+            actionButton(post.liked ? "取消点赞" : "点赞", post.liked ? "heart.fill" : "heart", count: post.likes, active: post.liked) { like() }.disabled(busy)
+        }.padding(.horizontal, 8).padding(.vertical, 3).frame(maxWidth: 340).coboGlass(in: Capsule()).padding(.horizontal, 14).padding(.vertical, 4)
+    }
+
+    private func actionButton(_ title: String, _ symbol: String, count: Int? = nil, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.body.weight(.medium))
+                if let count { ViewThatFits { Text(count, format: .number.notation(.compactName)).font(.footnote.monospacedDigit()).fixedSize(); EmptyView() } }
+            }.foregroundStyle(active ? Color.accentColor : .primary).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(count.map(String.init) ?? "")
+    }
+
+    private func fetchComments(_ cursor: String?) async throws -> Page<Reply> { try await client.api.comments(post, order: order, cursor: cursor) }
+    private func fetchReposts(_ cursor: String?) async throws -> Page<Post> { try await client.api.reposts(of: post, cursor: cursor) }
+    private func loadActivity() async {
+        if activity == .comments { await comments.load(first: true, fetch: fetchComments) }
+        else { await reposts.load(first: true, fetch: fetchReposts) }
     }
 
     private func load() async {

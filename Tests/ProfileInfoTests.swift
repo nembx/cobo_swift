@@ -15,4 +15,11 @@ final class ProfileInfoTests: XCTestCase {
         let profile = try XCTUnwrap(ProfileInfo(sparse, for: "42"))
         XCTAssertNil(profile.posts); XCTAssertTrue(profile.fans.isEmpty); XCTAssertTrue(profile.friends.isEmpty)
     }
+
+    func testProfileCoverPrefersFirstUsablePhoneImage() {
+        let fallback = "https://fixture.invalid/default.jpg"
+        func cover(_ phone: String) -> URL? { ProfileInfo(["id": "42", "cover_image_phone": phone, "cover_image": fallback], for: "42")?.cover }
+        XCTAssertEqual(cover("bad; //fixture.invalid/mobile.jpg ;https://fixture.invalid/second.jpg")?.absoluteString, "https://fixture.invalid/mobile.jpg")
+        XCTAssertEqual(cover("")?.absoluteString, fallback)
+    }
 }

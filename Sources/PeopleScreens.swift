@@ -9,32 +9,49 @@ enum PeopleSource: Hashable {
 
 struct ProfileHeader: View {
     let author: Author
+    var opensTimeline = false
     @Environment(Client.self) private var client
+    @Environment(\.navigate) private var navigate
     @State private var info: ProfileInfo?
     @State private var error: String?
     @State private var busy = false
     @State private var reloadID = UUID()
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                RemoteImage(url: info?.author.avatar ?? author.avatar, pixels: 180, symbol: "person.fill").frame(width: 56, height: 56).clipShape(Circle())
-                VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                RemoteImage(url: info?.author.avatar ?? author.avatar, pixels: 200, symbol: "person.fill").frame(width: 64, height: 64).clipShape(Circle()).overlay { Circle().strokeBorder(.white.opacity(0.65), lineWidth: 2) }
+                VStack(alignment: .leading, spacing: 5) {
                     Text(info?.author.name ?? author.name).font(.title3.bold())
-                    if author.id == client.uid { Text("UID · \(author.id)").font(.footnote).foregroundStyle(.secondary) }
-                    if let posts = info?.posts { Text("微博 \(posts)").font(.footnote).foregroundStyle(.secondary) }
+                    Text("UID · \(author.id)").font(.caption.monospacedDigit())
                 }
+            }.foregroundStyle(.white).padding(18).frame(maxWidth: .infinity, minHeight: 112, alignment: .bottomLeading)
+            .background {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.21, green: 0.37, blue: 0.42), Color(red: 0.16, green: 0.20, blue: 0.31)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if let cover = info?.cover { RemoteImage(url: cover, pixels: 1000).accessibilityHidden(true) }
+                    LinearGradient(colors: [.black.opacity(0.14), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                }.clipped()
             }
-            if let info {
-                if !info.bio.isEmpty { Text(info.bio).font(.callout) }
-                HStack {
-                    NavigationLink("关注 \(info.friends)", value: Route.people(.relations(author.id, followers: false)))
-                    NavigationLink("粉丝 \(info.fans)", value: Route.people(.relations(author.id, followers: true)))
-                    if author.id != client.uid { Button(info.following ? "取消关注" : "关注博主") { changeFollow() }.disabled(busy) }
-                }.font(.subheadline).buttonStyle(.bordered)
-            }
-            if let error { Text(error).font(.caption); Button("重新加载资料") { self.error = nil; reloadID = UUID() }.buttonStyle(.borderless) }
-            else if info == nil { ProgressView("正在加载资料").font(.caption) }
-        }.padding(.vertical, 6).task(id: reloadID) { await load() }
+            VStack(alignment: .leading, spacing: 12) {
+                if let info {
+                    if !info.bio.isEmpty { Text(info.bio).font(.subheadline).foregroundStyle(.secondary) }
+                    HStack(spacing: 12) {
+                        if opensTimeline { Button { navigate(.author(info.author)) } label: { stat("微博", info.posts) } }
+                        else { stat("微博", info.posts) }
+                        Button { navigate(.people(.relations(author.id, followers: false))) } label: { stat("关注", info.friends) }
+                        Button { navigate(.people(.relations(author.id, followers: true))) } label: { stat("粉丝", info.fans) }
+                    }.buttonStyle(.plain)
+                    if author.id != client.uid { Button(info.following ? "取消关注" : "关注博主") { changeFollow() }.buttonStyle(.bordered).disabled(busy) }
+                }
+                if let error { Text(error).font(.caption); Button("重新加载资料") { self.error = nil; reloadID = UUID() }.buttonStyle(.borderless) }
+                else if info == nil { ProgressView("正在加载资料").font(.caption) }
+            }.padding(16)
+        }.background(CoboDesign.surface).clipShape(RoundedRectangle(cornerRadius: 18)).task(id: reloadID) { await load() }
+    }
+    private func stat(_ title: String, _ value: String?) -> some View {
+        VStack(spacing: 3) { Text(value?.nonempty ?? "—").font(.headline.monospacedDigit()); Text(title).font(.caption).foregroundStyle(.secondary) }
+            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .ignore)
+            .accessibilityLabel(title).accessibilityValue(value?.nonempty ?? "未提供")
     }
     private func load() async {
         do { let result = try await client.api.profile(author); try Task.checkCancellation(); info = result; error = nil }

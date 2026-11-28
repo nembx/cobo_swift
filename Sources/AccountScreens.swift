@@ -9,41 +9,52 @@ struct AccountScreen: View {
     @State private var compose = false
 
     var body: some View {
-        Form {
-            Section("账号") {
+        List {
+            Section {
                 if let uid = client.uid {
                     let account = Author(["id": uid, "screen_name": "我的微博"])
-                    ProfileHeader(author: account).id(uid)
-                    NavigationLink(value: Route.author(account)) { Label("我的微博", systemImage: "person.crop.circle") }
-                    Button("退出登录", role: .destructive) { confirmLogout = true }
+                    ProfileHeader(author: account, opensTimeline: true).id(uid)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 } else {
-                    HStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("游客").font(.title3.bold())
-                            Text("收藏、浏览历史与稍后再看保存在本机").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }.padding(.vertical, 4)
-                    Button("登录微博", systemImage: "person.crop.circle.badge.plus") { client.loginSheet = true }
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("纯本地模式", systemImage: "person.crop.circle").font(.title3.bold())
+                        Text("未登录也能使用本地收藏、浏览历史和稍后再看。").font(.subheadline).foregroundStyle(.secondary)
+                        Button { client.loginSheet = true } label: { Text("登录微博").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                    }.padding(.vertical, 6)
                 }
             }
-            Section("本机资料") {
-                NavigationLink(value: Route.readLater) { Label("稍后再看（\(client.library.readLater.count)）", systemImage: "text.badge.plus") }
-                NavigationLink(value: Route.saved) { Label("本地收藏（\(client.library.saved.count)）", systemImage: "bookmark") }
-                NavigationLink(value: Route.history) { Label("浏览历史（\(client.library.history.count)）", systemImage: "clock") }
-                if client.signedIn { Button(client.library.draft.isEmpty ? "写微博" : "继续编辑草稿", systemImage: "square.and.pencil") { compose = true } }
+            if let uid = client.uid {
+                Section("账号动态") {
+                    NavigationLink(value: Route.author(Author(["id": uid, "screen_name": "我的微博"]))) { hubRow("我的微博", "text.bubble.fill", .blue) }
+                }
             }
-            Section("显示") {
-                Picker("外观", selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }
-                NavigationLink { DockSettings() } label: { Label("自定义底栏", systemImage: "slider.horizontal.3") }
+            Section("本机内容") {
+                NavigationLink(value: Route.saved) { hubRow("本地收藏", "bookmark.fill", .orange, value: "\(client.library.saved.count)") }.accessibilityIdentifier("account-saved")
+                if client.signedIn { Button { compose = true } label: { hubRow("草稿箱", "square.and.pencil", .orange, value: client.library.draft.isEmpty ? "写微博" : "继续编辑") }.buttonStyle(.plain) }
+                NavigationLink(value: Route.history) { hubRow("浏览历史", "clock.fill", .indigo, value: "\(client.library.history.count)") }
+                NavigationLink(value: Route.readLater) { hubRow("稍后再看", "text.book.closed.fill", .teal, value: "\(client.library.readLater.count)") }.accessibilityIdentifier("account-read-later")
+            }
+            Section("偏好设置") {
+                Picker(selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") } label: { hubRow("外观", "circle.lefthalf.filled", .purple) }
+                NavigationLink { DockSettings() } label: { hubRow("自定义底栏", "slider.horizontal.3", .blue) }
             }
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
                 Section("关于") { LabeledContent("版本", value: "\(version)（Build \(build)）") }
             }
-        }.navigationTitle("我")
+        }.listStyle(.insetGrouped).navigationTitle("我").navigationBarTitleDisplayMode(.inline)
+        .toolbar { if client.signedIn { Menu("账号操作", systemImage: "ellipsis.circle") { Button("退出登录", role: .destructive) { confirmLogout = true } } } }
         .confirmationDialog("退出微博账号？本机资料会保留在该账号下。", isPresented: $confirmLogout, titleVisibility: .visible) { Button("退出登录", role: .destructive) { Task { await client.signOut() } } }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
+    }
+
+    private func hubRow(_ title: String, _ symbol: String, _ tint: Color, value: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(tint).frame(width: 34, height: 34)
+                .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+            Text(title).foregroundStyle(.primary)
+            if let value { Spacer(); Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
+        }.padding(.vertical, 2).contentShape(Rectangle())
     }
 }
 

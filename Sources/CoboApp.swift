@@ -26,7 +26,7 @@ struct CoboApp: App {
     }
 }
 
-enum Route: Hashable { case post(Post), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), reposts(Post), chat(Conversation) }
+enum Route: Hashable { case post(Post), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), chat(Conversation) }
 private struct NavigateKey: EnvironmentKey { static let defaultValue: (Route) -> Void = { _ in } }
 extension EnvironmentValues {
     var navigate: (Route) -> Void {
@@ -53,7 +53,6 @@ struct NavRoot<Root: View>: View {
                 case .readLater: ReadLaterScreen()
                 case .readingPost(let post): DetailScreen(initial: post).onAppear { client.setRead(post.id, to: true) }
                 case .thread(let post, let root): CommentThread(post: post, root: root)
-                case .reposts(let post): RepostList(post: post)
                 case .chat(let conversation): ChatScreen(conversation: conversation)
                 }
             }
@@ -63,45 +62,48 @@ struct NavRoot<Root: View>: View {
 
 struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
-    var refresh: Binding<UUID?> = .constant(nil)
     var restore: (() async -> Page<Item>?)? = nil
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
     @State private var pager = Pager<Item>()
-    @State private var scrollReset: UUID?
-    @Environment(Client.self) private var client
 
     var body: some View {
         List {
             header()
-            ForEach(pager.items) { item in row(item) }
-            if let error = pager.error {
-                VStack(spacing: 10) {
-                    Label("载入失败", systemImage: "exclamationmark.circle").font(.headline)
-                    Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    if pager.authRequired { Button("登录或重新验证微博") { client.loginSheet = true }.buttonStyle(.borderedProminent) }
-                    Button("重试") { Task { await pager.load(first: pager.failedFirst, fetch: fetch) } }.buttonStyle(.bordered)
-                }.frame(maxWidth: .infinity).padding(.vertical)
-            } else if let cursor = pager.cursor {
-                ProgressView().frame(maxWidth: .infinity).task(id: cursor) { await pager.load(first: false, fetch: fetch) }
-            } else if pager.items.isEmpty {
-                if pager.started { ContentUnavailableView(empty, systemImage: "tray") }
-                else { ProgressView().frame(maxWidth: .infinity) }
-            }
-        }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas).id(scrollReset)
+            PagedRows(pager: pager, empty: empty, fetch: fetch, row: row)
+        }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
         .refreshable { await pager.load(first: true, fetch: fetch) }
-        .task(id: refresh.wrappedValue) {
-            if let request = refresh.wrappedValue {
-                scrollReset = request
-                await pager.load(first: true, fetch: fetch)
-                if !Task.isCancelled, refresh.wrappedValue == request { refresh.wrappedValue = nil }
-            } else if !pager.started {
+        .task {
+            if !pager.started {
                 await pager.load(first: true) { cursor in
                     if let saved = await restore?() { return saved }
                     return try await fetch(cursor)
                 }
             }
+        }
+    }
+}
+
+struct PagedRows<Item: Identifiable, Row: View>: View {
+    let pager: Pager<Item>, empty: String, fetch: Pager<Item>.Fetch
+    @ViewBuilder let row: (Item) -> Row
+    @Environment(Client.self) private var client
+
+    var body: some View {
+        ForEach(pager.items) { item in row(item) }
+        if let error = pager.error {
+            VStack(spacing: 10) {
+                Label("载入失败", systemImage: "exclamationmark.circle").font(.headline)
+                Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if pager.authRequired { Button("登录或重新验证微博") { client.loginSheet = true }.buttonStyle(.borderedProminent) }
+                Button("重试") { Task { await pager.load(first: pager.failedFirst, fetch: fetch) } }.buttonStyle(.bordered)
+            }.frame(maxWidth: .infinity).padding(.vertical)
+        } else if let cursor = pager.cursor {
+            ProgressView().frame(maxWidth: .infinity).task(id: cursor) { await pager.load(first: false, fetch: fetch) }
+        } else if pager.items.isEmpty {
+            if pager.started { ContentUnavailableView(empty, systemImage: "tray") }
+            else { ProgressView().frame(maxWidth: .infinity) }
         }
     }
 }

@@ -43,7 +43,7 @@ struct CommentLine<Actions: View>: View {
     var body: some View {
         let reaction = client.commentLikes[comment.id] ?? (liked: comment.liked, count: comment.likes)
         VStack(alignment: .leading, spacing: 6) {
-            AuthorLine(author: comment.author, subtitle: comment.date); Text(comment.text).textSelection(.enabled)
+            AuthorLine(author: comment.author, timestamp: comment.date); Text(comment.text).textSelection(.enabled)
             HStack {
                 actions(); Spacer()
                 Button {
@@ -82,14 +82,5 @@ struct CommentThread: View {
 
     private func reply(to comment: Reply) {
         if client.signedIn { target = comment } else { client.loginSheet = true }
-    }
-}
-
-struct RepostList: View {
-    let post: Post
-    @Environment(Client.self) private var client
-    var body: some View {
-        PagedList(empty: "还没有转发", fetch: { try await client.api.reposts(of: post, cursor: $0) }) { EmptyView() } row: { PostRow(original: $0) }
-            .navigationTitle("转发列表").navigationBarTitleDisplayMode(.inline)
     }
 }

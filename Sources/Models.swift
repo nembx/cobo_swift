@@ -85,6 +85,7 @@ struct Author: Codable, Hashable, Identifiable {
 struct ProfileInfo {
     let author: Author, bio: String, friends: String, fans: String
     let posts: String?
+    let cover: URL?
     var following: Bool
 
     init?(_ info: JSONObject, for uid: String) {
@@ -94,6 +95,8 @@ struct ProfileInfo {
         friends = info.string("follow_count").nonempty ?? info.string("friends_count")
         fans = info.string("followers_count_str").nonempty ?? info.string("followers_count")
         posts = info.string("statuses_count").nonempty
+        cover = info.string("cover_image_phone").split(separator: ";").lazy.compactMap { String($0).trimmingCharacters(in: .whitespacesAndNewlines).mediaURL }.first
+            ?? info.string("cover_image").mediaURL
         following = info.int("following") > 0
     }
 }
@@ -108,6 +111,7 @@ struct PostBody: Codable, Hashable {
     let runs: [Markup.Run]?
     var pictures: [Picture]
     let video: URL?
+    let videoPoster: URL?, videoTitle: String?
 
     init(_ json: JSONObject) {
         author = Author(json.object("user"))
@@ -119,8 +123,22 @@ struct PostBody: Codable, Hashable {
             guard let preview = thumb ?? large else { return nil }
             return Picture(thumbnail: preview, original: large ?? preview, live: item.string("videoSrc").mediaURL ?? item.string("video").mediaURL)
         }
-        let media = json.object("page_info").object("media_info")
-        video = media.string("stream_url_hd").mediaURL ?? media.string("stream_url").mediaURL
+        let page = json.object("page_info")
+        guard !page.isEmpty else { video = nil; videoPoster = nil; videoTitle = nil; return }
+        let media = page.object("media_info"), urls = page.object("urls")
+        let streams = ["stream_url_hd", "stream_url", "mp4_720p_mp4", "mp4_hd_url", "mp4_sd_url"].map { media.string($0) }
+            + media.objects("playback_list").map { $0.object("play_info").string("url") }
+            + ["mp4_720p_mp4", "mp4_hd_mp4", "mp4_ld_mp4", "hevc_mp4_hd", "stream_url_hd", "stream_url"].map { urls.string($0) }
+        video = streams.lazy.compactMap(\.mediaURL).first
+        if video != nil {
+            let imageInfo = media.object("pic_info")
+            let covers = [page.object("page_pic").string("url"), page.string("page_pic")]
+                + ["pic_big", "pic_middle", "pic_small"].map { imageInfo.object($0).string("url") }
+                + [page.string("pic"), page.string("thumb_pic"), media.string("poster")]
+            videoPoster = covers.lazy.compactMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).mediaURL }.first ?? pictures.first?.thumbnail
+            let titles = ["page_title", "title", "content1"].map { page.string($0) } + [media.string("kol_title"), media.string("next_title")]
+            videoTitle = titles.lazy.compactMap { Markup.text($0).trimmingCharacters(in: .whitespacesAndNewlines).nonempty }.first
+        } else { videoPoster = nil; videoTitle = nil }
     }
 
     var detailText: AttributedString {
@@ -132,7 +150,7 @@ struct PostBody: Codable, Hashable {
 }
 
 struct Post: Codable, Identifiable, Hashable {
-    let id: String, mid: String, created: String, source: String
+    let id: String, mid: String, created: WeiboTime, source: String
     var body: PostBody
     let quote: PostBody?
     var likes: Int, comments: Int, reposts: Int, liked: Bool
@@ -142,7 +160,7 @@ struct Post: Codable, Identifiable, Hashable {
         guard let identifier = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
         id = identifier
         mid = json.string("mid").nonempty ?? identifier
-        created = json.string("created_at")
+        created = WeiboTime(json.string("created_at"))
         source = Markup.text(json.string("source"))
         body = PostBody(json)
         quote = (json["retweeted_status"] as? JSONObject).map(PostBody.init)
@@ -152,7 +170,7 @@ struct Post: Codable, Identifiable, Hashable {
 }
 
 struct Reply: Identifiable, Hashable {
-    let id: String, author: Author, text: String, date: String
+    let id: String, author: Author, text: String, date: WeiboTime
     let preview: [Reply], replyCount: Int
     var liked: Bool, likes: Int
 
@@ -162,7 +180,7 @@ struct Reply: Identifiable, Hashable {
 
     private init?(_ json: JSONObject, includePreview: Bool) {
         guard let identifier = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
-        id = identifier; author = Author(json.object("user")); text = Markup.text(json.string("text")); date = json.string("created_at")
+        id = identifier; author = Author(json.object("user")); text = Markup.text(json.string("text")); date = WeiboTime(json.string("created_at"))
         preview = includePreview ? json.objects("comments").compactMap { Reply($0, includePreview: false) } : []
         replyCount = max(json.int("total_number"), preview.count)
         liked = json.int("liked") > 0 || json.int("like_state") > 0 || json.int("attitudes_status") > 0
@@ -175,19 +193,18 @@ struct Page<Item> {
 }
 
 enum Feed: Hashable {
-    case recommended, following, circle, search(String), user(Author)
+    case recommended, following, search(String), user(Author)
 
     var title: String {
         switch self {
         case .recommended: "推荐"
         case .following: "关注"
-        case .circle: "好友圈"
         case .search(let term): term
         case .user(let author): author.name
         }
     }
 
-    var needsAccount: Bool { self == .following || self == .circle }
+    var needsAccount: Bool { self == .following }
 }
 
 enum FeedParser {

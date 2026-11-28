@@ -26,6 +26,34 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(Markup.text("&#x1f600; &lt;你好&gt;"), "😀 <你好>")
     }
 
+    func testVideoCoverUsesFirstValidSourceAndOnlyForPlayableMedia() {
+        let stream = "https://fixture.invalid/video.mp4", cover = "https://fixture.invalid/cover.jpg"
+        func body(_ fields: JSONObject, withPhoto: Bool = false) -> PostBody {
+            let page = fields.merging(["media_info": ["stream_url": stream]]) { current, _ in current }
+            return PostBody(["page_info": page, "pics": withPhoto ? [["url": cover]] : []])
+        }
+        XCTAssertEqual(body(["page_pic": ["url": cover], "pic": "https://fixture.invalid/other.jpg"]).videoPoster?.absoluteString, cover)
+        XCTAssertEqual(body(["page_pic": " //fixture.invalid/cover.jpg "]).videoPoster?.absoluteString, cover)
+        XCTAssertEqual(body(["page_pic": "invalid", "media_info": ["mp4_hd_url": stream, "pic_info": ["pic_middle": ["url": cover]]]]).videoPoster?.absoluteString, cover)
+        for key in ["pic", "thumb_pic"] { XCTAssertEqual(body([key: cover]).videoPoster?.absoluteString, cover) }
+        XCTAssertEqual(body([:], withPhoto: true).videoPoster?.absoluteString, cover)
+        XCTAssertNil(body([:]).videoPoster); XCTAssertEqual(body([:]).video?.absoluteString, stream)
+        XCTAssertNil(PostBody(["page_info": ["page_pic": cover]]).videoPoster)
+    }
+
+    func testQuotedVideoAndLegacySavedVideoDecode() throws {
+        let stream = "https://fixture.invalid/video.mp4", poster = "https://fixture.invalid/poster.jpg"
+        let media: JSONObject = ["playback_list": [["play_info": ["url": stream]]]]
+        let page: JSONObject = ["page_pic": poster, "media_info": media, "page_title": "<b>周末</b>"]
+        let post = try XCTUnwrap(Post(["id": "1", "retweeted_status": ["page_info": page]]))
+        XCTAssertNil(post.body.video); XCTAssertEqual(post.quote?.video?.absoluteString, stream)
+        XCTAssertEqual(post.quote?.videoPoster?.absoluteString, poster); XCTAssertEqual(post.quote?.videoTitle, "周末")
+        var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(post)) as? JSONObject)
+        var quote = encoded.object("quote"); quote.removeValue(forKey: "videoPoster"); quote.removeValue(forKey: "videoTitle"); encoded["quote"] = quote
+        let restored = try JSONDecoder().decode(Post.self, from: JSONSerialization.data(withJSONObject: encoded))
+        XCTAssertEqual(restored.quote?.video, post.quote?.video); XCTAssertNil(restored.quote?.videoPoster)
+    }
+
     func testPagingConventions() {
         let data: JSONObject = ["statuses": [["id": 6]], "max_id": "9"]
         XCTAssertEqual(FeedParser.parse(data, feed: .following, cursor: nil).next, "9")

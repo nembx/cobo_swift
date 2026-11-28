@@ -1,12 +1,11 @@
 import SwiftUI
 
 struct HomeScreen: View {
-    @Binding var refresh: UUID?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var feed = Feed.recommended
 
     var body: some View {
-        FeedScreen(feed: feed, refresh: $refresh).id(feed)
+        FeedScreen(feed: feed).id(feed)
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
@@ -21,19 +20,21 @@ struct HomeScreen: View {
     }
 
     private var channels: some View {
-        Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following, .circle], id: \.self) { Text($0.title).tag($0) } }
+        Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following], id: \.self) { Text($0.title).tag($0) } }
     }
 }
 
 struct FeedScreen: View {
     let feed: Feed
-    var refresh: Binding<UUID?> = .constant(nil)
     @Environment(Client.self) private var client
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
-            PagedList(empty: "没有找到微博", refresh: refresh, restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
-                if case .user(let author) = feed { ProfileHeader(author: author).coboReadingCard() }
+            PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
+                if case .user(let author) = feed {
+                    ProfileHeader(author: author).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
             } row: { PostRow(original: $0) }
                 .accessibilityIdentifier("post-list")
         }
@@ -47,14 +48,12 @@ struct PostRow: View {
     var body: some View {
         let post = client.changedPosts[original.id] ?? original
         VStack(alignment: .leading, spacing: 9) {
-            AuthorLine(author: post.body.author, subtitle: [post.created, post.source].filter { !$0.isEmpty }.joined(separator: " · "))
+            AuthorLine(author: post.body.author, timestamp: post.created, subtitle: post.source)
             Button { navigate(.post(post)) } label: {
                 Text(post.body.text.nonempty ?? "查看微博").lineLimit(6).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("open-post-" + post.id)
-            if let quote = post.quote {
-                Button { navigate(.post(post)) } label: { QuoteText(quote: quote, limit: 3) }.buttonStyle(.plain)
-            }
-            PostMedia(bodyContent: post.body.pictures.isEmpty && post.body.video == nil ? post.quote ?? post.body : post.body)
+            PostMedia(bodyContent: post.body)
+            if let quote = post.quote { QuoteBlock(quote: quote, limit: 3) { navigate(.post(post)) } }
             Button { navigate(.post(post)) } label: {
                 HStack {
                     Label("\(post.reposts)", systemImage: "arrowshape.turn.up.right")
@@ -74,7 +73,8 @@ struct PostRow: View {
 }
 
 struct AuthorLine: View {
-    let author: Author, subtitle: String
+    let author: Author
+    var timestamp: WeiboTime? = nil, subtitle = ""
     @Environment(\.navigate) private var navigate
     var body: some View {
         Button { if !author.id.isEmpty { navigate(.author(author)) } } label: {
@@ -82,18 +82,30 @@ struct AuthorLine: View {
                 RemoteImage(url: author.avatar, pixels: 120, symbol: "person.fill").frame(width: 38, height: 38).clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(author.name).font(.headline)
-                    if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let timestamp, let date = timestamp.date, Date.now.timeIntervalSince(date) < 86400 {
+                        TimelineView(.periodic(from: min(date, .now), by: 60)) { _ in metadata(timestamp.label()) }
+                    } else { metadata(timestamp?.label() ?? "") }
                 }
             }
         }.buttonStyle(.plain)
     }
+
+    @ViewBuilder private func metadata(_ time: String) -> some View {
+        let text = [time, subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
+        if !text.isEmpty { Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+    }
 }
 
-struct QuoteText: View {
+struct QuoteBlock: View {
     let quote: PostBody, limit: Int?
+    var open: (() -> Void)? = nil
     var body: some View {
-        (Text("@\(quote.author.name)  ").fontWeight(.semibold) + Text(quote.text)).lineLimit(limit).font(.subheadline)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(CoboDesign.canvas, in: RoundedRectangle(cornerRadius: 10))
+        VStack(alignment: .leading, spacing: 8) {
+            let text = (Text("@\(quote.author.name)  ").fontWeight(.semibold) + Text(quote.text)).lineLimit(limit).font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            if let open { Button(action: open) { text }.buttonStyle(.plain) } else { text }
+            PostMedia(bodyContent: quote)
+        }.padding(10).background(CoboDesign.canvas, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -146,8 +158,21 @@ struct PostMedia: View {
             .fullScreenCover(item: $selected) { MediaGallery(pictures: pictures, selection: $0.id) }
         }
         if let video = bodyContent.video {
-            Button("播放视频", systemImage: "play.circle.fill") { movie = true }.buttonStyle(.bordered)
-                .sheet(isPresented: $movie) { MovieScreen(url: video) }
+            Button { movie = true } label: {
+                Color(white: 0.16).aspectRatio(16.0 / 9, contentMode: .fit)
+                    .overlay {
+                        if let poster = bodyContent.videoPoster { RemoteImage(url: poster, pixels: Int(390 * scale), symbol: "film").id(poster) }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if let title = bodyContent.videoTitle {
+                            Text(title).font(.subheadline.weight(.medium)).lineLimit(2).padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading).background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+                        }
+                    }
+                    .overlay { Image(systemName: "play.fill").font(.title3).frame(width: 46, height: 46).background(.black.opacity(0.55), in: Circle()) }
+                    .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("播放视频").accessibilityValue(bodyContent.videoTitle ?? "")
+            .sheet(isPresented: $movie) { MovieScreen(url: video) }
         }
     }
 }

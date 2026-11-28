@@ -132,8 +132,8 @@ actor WeiboAPI {
     func feed(_ feed: Feed, cursor: String?) async throws -> Page<Post> {
         let path: String, query: [String: String]
         switch feed {
-        case .following, .circle:
-            path = feed == .following ? "feed/friends" : "feed/circle"; query = cursor.map { ["max_id": $0] } ?? [:]
+        case .following:
+            path = "feed/friends"; query = cursor.map { ["max_id": $0] } ?? [:]
         case .recommended, .search, .user:
             path = "api/container/getIndex"
             var parameters: [String: String] = [:]

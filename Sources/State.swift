@@ -237,7 +237,6 @@ extension Feed {
         switch self {
         case .recommended: "recommended"
         case .following: "following"
-        case .circle: "circle"
         default: nil
         }
     }

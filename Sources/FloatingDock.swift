@@ -14,26 +14,28 @@ private enum DockItem: String, CaseIterable, Identifiable {
 }
 
 private enum DockShortcut: String, CaseIterable, Identifiable {
-    case refresh, discover, saved
+    case discover, saved
     var id: Self { self }
-    var title: String { switch self { case .refresh: "回到顶部刷新"; case .discover: "搜索与发现"; case .saved: "本地收藏" } }
-    var icon: String { switch self { case .refresh: "arrow.clockwise"; case .discover: "magnifyingglass"; case .saved: "bookmark" } }
+    var title: String { self == .discover ? "搜索与发现" : "本地收藏" }
+    var icon: String { self == .discover ? "magnifyingglass" : "bookmark" }
 }
 
 struct DockSettings: View {
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
-    @AppStorage("dock.shortcut") private var shortcut = DockShortcut.refresh
+    @AppStorage("dock.shortcut") private var shortcut = ""
     var body: some View {
         List {
-            Picker("左侧快捷按钮", selection: $shortcut) { ForEach(DockShortcut.allCases) { Text($0.title).tag($0) } }
+            Picker("左侧快捷按钮", selection: Binding(get: { DockShortcut(rawValue: shortcut)?.rawValue ?? "" }, set: { shortcut = $0 })) {
+                Text("不显示").tag(""); ForEach(DockShortcut.allCases) { Text($0.title).tag($0.rawValue) }
+            }
             Section {
                 ForEach(DockItem.ordered(order)) { item in Label(item.title, systemImage: item.icon) }
                     .onMove { offsets, target in
                         var items = DockItem.ordered(order); items.move(fromOffsets: offsets, toOffset: target)
                         order = items.map(\.rawValue).joined(separator: ",")
                     }
-            } header: { Text("按钮顺序") } footer: { Text("前三项在中间胶囊，最后一项是右侧圆钮。长按左侧圆钮也能使用其他快捷操作。") }
-            Button("恢复默认底栏") { order = DockItem.defaultOrder; shortcut = .refresh }
+            } header: { Text("按钮顺序") } footer: { Text("前三项在胶囊内，最后一项是独立圆钮。") }
+            Button("恢复默认底栏") { order = DockItem.defaultOrder; shortcut = "" }
         }.environment(\.editMode, .constant(.active)).navigationTitle("自定义底栏")
     }
 }
@@ -44,29 +46,33 @@ struct CoboTabShell: View {
     @State private var feedPath: [Route] = []
     @State private var messagesPath: [Route] = []
     @State private var profilePath: [Route] = []
-    @State private var refresh: UUID?
     @State private var compose = false
 
     var body: some View {
         TabView(selection: $selection) {
-            NavRoot(path: $feedPath) { HomeScreen(refresh: $refresh) }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
+            NavRoot(path: $feedPath) { HomeScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
             NavRoot(path: $messagesPath) { InboxScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.messages)
             NavRoot(path: $profilePath) { AccountScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.profile)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { FloatingDock(selection: selection, choose: choose, shortcutAction: run) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !showingDetail { FloatingDock(selection: selection, choose: choose, shortcutAction: run) }
+        }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
+    }
+
+    private var showingDetail: Bool {
+        let path = selection == .feed ? feedPath : selection == .profile ? profilePath : messagesPath
+        switch path.last { case .post, .readingPost: return true; default: return false }
     }
 
     private func choose(_ item: DockItem) {
         if item == .publish {
             if client.signedIn { compose = true } else { client.loginSheet = true }
-        } else if item == selection && item == .feed { run(.refresh) }
-        else { selection = item }
+        } else { selection = item }
     }
 
     private func run(_ action: DockShortcut) {
         switch action {
-        case .refresh: feedPath = []; selection = .feed; refresh = UUID()
         case .discover: feedPath = [.discover]; selection = .feed
         case .saved: profilePath = [.saved]; selection = .profile
         }
@@ -76,7 +82,7 @@ struct CoboTabShell: View {
 private struct FloatingDock: View {
     let selection: DockItem, choose: (DockItem) -> Void, shortcutAction: (DockShortcut) -> Void
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
-    @AppStorage("dock.shortcut") private var shortcut = DockShortcut.refresh
+    @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var highlight
@@ -84,11 +90,13 @@ private struct FloatingDock: View {
     var body: some View {
         let items = DockItem.ordered(order)
         HStack(spacing: 8) {
-            Menu {
-                ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
-            } label: { circleIcon(shortcut.icon) } primaryAction: { shortcutAction(shortcut) }
-                .buttonStyle(.plain).accessibilityLabel(shortcut.title).accessibilityIdentifier("dock-shortcut")
+            if let pinned = DockShortcut(rawValue: shortcut) {
+                Menu {
+                    ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
+                } label: { circleIcon(pinned.icon) } primaryAction: { shortcutAction(pinned) }
+                .buttonStyle(.plain).accessibilityLabel(pinned.title).accessibilityIdentifier("dock-shortcut")
                 .accessibilityHint("长按显示更多快捷操作")
+            }
             HStack(spacing: 0) {
                 ForEach(items.prefix(3)) { item in
                     Button { choose(item) } label: {
