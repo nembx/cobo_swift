@@ -1,0 +1,138 @@
+import XCTest
+import UIKit
+@testable import CoboNative
+
+final class NativeTests: XCTestCase {
+    func testCardsKeepLargeIDsQuotesAndThumbnails() throws {
+        let value = try JSONSerialization.jsonObject(with: Data(#"{"cards":[{"card_group":[{"mblog":{"id":9007199254740993,"text":"A<br>摄影 &amp; <img alt='[笑]' src='x'>","user":{"id":1,"screen_name":"张三"},"retweeted_status":{"id":2,"text":"原文"},"pics":[{"url":"//wx1.sinaimg.cn/thumb/p.jpg","large":{"url":"https://wx1.sinaimg.cn/large/p.jpg"}}]}},{"mblog":{"id":4,"mark":"foo|WeiboADNatural"}}]}],"cardlistInfo":{"since_id":9007199254740995}}"#.utf8)) as! JSONObject
+        let page = FeedParser.parse(value, feed: .recommended, cursor: nil)
+        XCTAssertEqual(page.items.map(\.id), ["9007199254740993"]); XCTAssertEqual(page.next, "9007199254740995")
+        let post = try XCTUnwrap(page.items.first)
+        XCTAssertEqual(post.body.text, "A\n摄影 & [笑]"); XCTAssertEqual(post.quote?.text, "原文")
+        XCTAssertTrue(post.body.pictures.first?.thumbnail.absoluteString.contains("/thumb/") == true)
+        XCTAssertTrue(post.body.pictures.first?.original.absoluteString.contains("/large/") == true)
+        XCTAssertEqual(Markup.text("&#x1f600; &lt;你好&gt;"), "😀 <你好>")
+    }
+
+    func testPagingConventions() {
+        let data: JSONObject = ["statuses": [["id": 6]], "max_id": "9"]
+        XCTAssertEqual(FeedParser.parse(data, feed: .following, cursor: nil).next, "9")
+        XCTAssertNil(FeedParser.parse(data, feed: .following, cursor: "9").next)
+        XCTAssertEqual(FeedParser.parse(["cards": [["mblog": ["id": 9]]]], feed: .search("摄影"), cursor: "2").next, "3")
+        XCTAssertNil(FeedParser.parse([:], feed: .search("摄影"), cursor: nil).next)
+        XCTAssertNil("javascript:alert(1)".mediaURL)
+    }
+
+    func testDetailLinksAreNativeAndExcludeNonWebSchemes() {
+        let body = PostBody(["text": "点 <a href='/u/42'>@名字</a>，<a href='javascript:noop()'>其他</a>。"])
+        XCTAssertEqual(String(body.detailText.characters), "点 @名字，其他。")
+        XCTAssertEqual(body.runs?.compactMap(\.link).map(\.absoluteString), ["https://m.weibo.cn/u/42"])
+    }
+
+    @MainActor func testPagerDeduplicatesAndStopsCycles() async {
+        let model = Pager<Post>(), first = Post(["id": "a"])!, second = Post(["id": "b"])!
+        await model.load(first: true) { _ in Page(items: [first, first], next: "one") }
+        await model.load(first: false) { _ in Page(items: [first, second], next: "one") }
+        XCTAssertEqual(model.items.map(\.id), ["a", "b"]); XCTAssertNil(model.cursor)
+        await model.load(first: true) { _ in throw ServiceError.invalid }
+        XCTAssertEqual(model.items.count, 2); XCTAssertNotNil(model.error)
+    }
+
+    @MainActor func testSupersededRequestCannotReplaceRefreshedFeed() async {
+        let model = Pager<Post>()
+        var pending: CheckedContinuation<Page<Post>, Never>?
+        let obsolete = Task { await model.load(first: true) { _ in await withCheckedContinuation { pending = $0 } } }
+        while pending == nil { await Task.yield() }
+        await model.load(first: true) { _ in Page(items: [Post(["id": 2])!], next: nil) }
+        pending?.resume(returning: Page(items: [Post(["id": 1])!], next: "wrong")); await obsolete.value
+        XCTAssertEqual(model.items.map(\.id), ["2"]); XCTAssertNil(model.cursor); XCTAssertFalse(model.loading)
+    }
+
+    func testLibraryScopesAndRevisions() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = LibraryDisk(folder: folder)
+        try await disk.store(Library(draft: "自己的草稿"), scope: "123", revision: 2)
+        try await disk.store(Library(draft: "过时"), scope: "123", revision: 1)
+        let own = await disk.read("123"), guest = await disk.read("guest")
+        XCTAssertEqual(own.draft, "自己的草稿"); XCTAssertTrue(guest.draft.isEmpty)
+    }
+
+    func testFeedSnapshotPreservesCursorAndExpires() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = FeedCache(folder: folder), page = Page(items: [Post(["id": 123])!], next: "456")
+        await cache.store(page, scope: "uid1", key: "following")
+        await cache.store(page, scope: "uid1", key: "circle", date: .distantPast)
+        let restored = await cache.read(scope: "uid1", key: "following"), other = await cache.read(scope: "uid2", key: "following"), expired = await cache.read(scope: "uid1", key: "circle")
+        XCTAssertEqual(restored?.items.first?.id, "123"); XCTAssertEqual(restored?.next, "456"); XCTAssertNil(other); XCTAssertNil(expired)
+    }
+
+    func testAPIReportsAuthAndPreservesSearchTerm() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api = WeiboAPI(configuration: config)
+        let page = try await api.feed(.search("旅行 & C++"), cursor: nil)
+        XCTAssertEqual(page.items.first?.body.text, "100103type=1&q=旅行 & C++")
+        do { _ = try await api.account(); XCTFail("Should require login") } catch ServiceError.signIn {}
+        XCTAssertEqual(WeiboAPI.form(["content": "A+B & C"]), "content=A%2BB%20%26%20C")
+    }
+
+    func testJPEGDownsamplingCapsPixelCount() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { context in
+            UIColor.orange.setFill(); context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+        }
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try XCTUnwrap(image.jpegData(compressionQuality: 0.8)).write(to: path); defer { try? FileManager.default.removeItem(at: path) }
+        let thumbnail = try await ImagePipeline.shared.image(path, pixels: 180)
+        XCTAssertEqual(thumbnail.cgImage?.width, 180); XCTAssertEqual(thumbnail.cgImage?.height, 120)
+    }
+
+    func testAuthenticatedWritesUseSessionTokenAndCorrectForms() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [WriteStub.self]
+        let api = WeiboAPI(configuration: config), post = Post(["id": "123", "mid": "456"])!
+        try await api.like(post)
+        try await api.send(.comment(post), text: "A+B & C", photos: [])
+        try await api.send(.repost(post), text: "转发", photos: [])
+        try await api.send(.publish, text: "图片", photos: [Data([1, 2, 3])])
+        try await api.follow("42", enabled: false)
+    }
+}
+
+private final class WriteStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!, path = url.path
+        var json: JSONObject = ["ok": 1]
+        if path == "/api/config" { json["data"] = ["uid": "42", "login": true, "st": "test-token"] }
+        else {
+            var data = request.httpBody ?? Data()
+            if data.isEmpty, let stream = request.httpBodyStream {
+                stream.open(); defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while true { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
+            }
+            let body = String(decoding: data, as: UTF8.self)
+            let required: [String: [String]] = ["/api/attitudes/create": ["id=123", "attitude=heart"], "/api/comments/create": ["content=A%2BB%20%26%20C", "mid=456"], "/api/statuses/repost": ["content=", "id=123"], "/api/statuses/update": ["pic_ids=photo-id"], "/api/statuses/uploadPic": ["name=\"pic\"", "image/jpeg"], "/api/friendships/destory": ["uid=42"]]
+            if path.hasSuffix("uploadPic") { json["pic_id"] = "photo-id" }
+            if request.httpMethod != "POST" || request.value(forHTTPHeaderField: "X-XSRF-TOKEN") != "test-token" || !body.contains("test-token") || required[path]?.allSatisfy(body.contains) != true { json = ["ok": 0, "msg": "写入请求与原接口不符：" + path] }
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json)); client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class StubProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!, protected = url.path == "/api/config"
+        let response = HTTPURLResponse(url: url, statusCode: protected ? 432 : 200, httpVersion: nil, headerFields: nil)!
+        let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "containerid" }?.value ?? ""
+        let json: JSONObject = ["ok": 1, "data": ["cards": [["mblog": ["id": 1, "text": term]]]]]
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json)); client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

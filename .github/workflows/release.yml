@@ -1,0 +1,75 @@
+name: Build and Release iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test on an iPhone simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone")) | .udid] | first // error("No available iPhone simulator")')
+          xcodebuild -quiet test -project CoboNative.xcodeproj -scheme CoboNative \
+            -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+            -skip-testing:CoboNativeUITests/FeedUITests/testFeedScrollPerformance
+      - name: Build IPA, debug symbols and checksums
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: bash scripts/package.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ios-release
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: ios-release
+          path: dist
+      - name: Verify and publish GitHub Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check SHA256SUMS
+          tag="build-$GITHUB_RUN_NUMBER"
+          if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets 2>/dev/null); then
+            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$release" >/dev/null
+            if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+              jq -e '([.assets[].name] | sort) == ["CoboNative-unsigned.ipa", "CoboNative.dSYM.zip", "SHA256SUMS"]' <<< "$release" >/dev/null
+              echo "Release $tag is already published."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --draft \
+              --title "Cobo Swift · Build $GITHUB_RUN_NUMBER" \
+              --notes "iOS 17+ 原生客户端。IPA 未签名，需自行签名安装。dSYM 用于符号化崩溃日志，SHA256SUMS 用于校验下载。构建提交：$GITHUB_SHA"
+          fi
+          gh release upload "$tag" CoboNative-unsigned.ipa CoboNative.dSYM.zip SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false

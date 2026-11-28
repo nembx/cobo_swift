@@ -1,0 +1,556 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0D5201703C265FECFCD9845D /* State.swift in Sources */ = {isa = PBXBuildFile; fileRef = 240266C367C74334921294D4 /* State.swift */; };
+		1B813F82C760F25A19346516 /* WeiboAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3340DDDD39A86DC70126B5A /* WeiboAPI.swift */; };
+		2798665CB5BED980ECACEFD6 /* CoboApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6876A8316FA15656D3F0A89 /* CoboApp.swift */; };
+		2E79D345EDB7593060F8861F /* AccountScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EAC2B4955D1D9F6742B096 /* AccountScreens.swift */; };
+		38B318E43177F6C754EFC73F /* NativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D402E55CB44114E6ADEAA5B /* NativeTests.swift */; };
+		512E88CF42FF1C1DF37BBE4B /* PeopleScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C16C3D60C23325A7FE0FD5 /* PeopleScreens.swift */; };
+		5DC29F9838689C3E56981CB8 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DD20DE0A800307FF794F32C /* Models.swift */; };
+		6B7EA47740D8413B7702C354 /* DetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBD9691E34211C718BFA7A20 /* DetailScreen.swift */; };
+		A22438BD8E5EDAD0B4E08F35 /* FeedScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 105CD28D80D26C2A763D2829 /* FeedScreens.swift */; };
+		A421E72C7871599337FDD6B1 /* ScrollProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F46C2AEB127A5FF6FA8217 /* ScrollProbe.swift */; };
+		C4F93D3F51925795EF403A37 /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3824EA6A44CB1D94DCC468 /* Media.swift */; };
+		CC32829423F54E698248DD01 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EE07B86A68DDCB706DD2AF3E /* Assets.xcassets */; };
+		F42DF5EA30610082227B0F9D /* FeedUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A962FA7F1F825B7700037F /* FeedUITests.swift */; };
+		FEC01E669656D02B519299CE /* favicon.png in Resources */ = {isa = PBXBuildFile; fileRef = 5B6D11AEEB86213942B29A27 /* favicon.png */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		9515D31EDBA5BAC208D06E6F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61F8A76D3300750A2AB36AA0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0B10D40EE9401BC3BF1041C1;
+			remoteInfo = CoboNative;
+		};
+		C7D8B6CBBB42448F467B0C35 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61F8A76D3300750A2AB36AA0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0B10D40EE9401BC3BF1041C1;
+			remoteInfo = CoboNative;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0D402E55CB44114E6ADEAA5B /* NativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTests.swift; sourceTree = "<group>"; };
+		105CD28D80D26C2A763D2829 /* FeedScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedScreens.swift; sourceTree = "<group>"; };
+		240266C367C74334921294D4 /* State.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = State.swift; sourceTree = "<group>"; };
+		40BC3AEB8D779BF5543D61BA /* CoboNative.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CoboNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5B6D11AEEB86213942B29A27 /* favicon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = favicon.png; sourceTree = "<group>"; };
+		70F46C2AEB127A5FF6FA8217 /* ScrollProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollProbe.swift; sourceTree = "<group>"; };
+		7CF8565D3EBC8432EF96C3A0 /* CoboNativeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CoboNativeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		895D0DDF58210627F0B1F0A4 /* CoboNativeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CoboNativeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8DD20DE0A800307FF794F32C /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		B9A962FA7F1F825B7700037F /* FeedUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedUITests.swift; sourceTree = "<group>"; };
+		D3340DDDD39A86DC70126B5A /* WeiboAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeiboAPI.swift; sourceTree = "<group>"; };
+		D6876A8316FA15656D3F0A89 /* CoboApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoboApp.swift; sourceTree = "<group>"; };
+		E2EAC2B4955D1D9F6742B096 /* AccountScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountScreens.swift; sourceTree = "<group>"; };
+		E3C16C3D60C23325A7FE0FD5 /* PeopleScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleScreens.swift; sourceTree = "<group>"; };
+		EBD9691E34211C718BFA7A20 /* DetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailScreen.swift; sourceTree = "<group>"; };
+		EE07B86A68DDCB706DD2AF3E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		FC3824EA6A44CB1D94DCC468 /* Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Media.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		0E3F2A24B559E6F561D84A8F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				40BC3AEB8D779BF5543D61BA /* CoboNative.app */,
+				7CF8565D3EBC8432EF96C3A0 /* CoboNativeTests.xctest */,
+				895D0DDF58210627F0B1F0A4 /* CoboNativeUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		16CF8AA58ABBCB126AD664B3 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				0D402E55CB44114E6ADEAA5B /* NativeTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		31D9E73ABD7763C144E83D67 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				EE07B86A68DDCB706DD2AF3E /* Assets.xcassets */,
+				5B6D11AEEB86213942B29A27 /* favicon.png */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		5196145B341770D15870A26D /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				B9A962FA7F1F825B7700037F /* FeedUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		B97FAFD884E7C8EF0045345B = {
+			isa = PBXGroup;
+			children = (
+				31D9E73ABD7763C144E83D67 /* Resources */,
+				F778EB892C8BCCCE6A214F02 /* Sources */,
+				16CF8AA58ABBCB126AD664B3 /* Tests */,
+				5196145B341770D15870A26D /* UITests */,
+				0E3F2A24B559E6F561D84A8F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F778EB892C8BCCCE6A214F02 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				E2EAC2B4955D1D9F6742B096 /* AccountScreens.swift */,
+				D6876A8316FA15656D3F0A89 /* CoboApp.swift */,
+				EBD9691E34211C718BFA7A20 /* DetailScreen.swift */,
+				105CD28D80D26C2A763D2829 /* FeedScreens.swift */,
+				FC3824EA6A44CB1D94DCC468 /* Media.swift */,
+				8DD20DE0A800307FF794F32C /* Models.swift */,
+				E3C16C3D60C23325A7FE0FD5 /* PeopleScreens.swift */,
+				70F46C2AEB127A5FF6FA8217 /* ScrollProbe.swift */,
+				240266C367C74334921294D4 /* State.swift */,
+				D3340DDDD39A86DC70126B5A /* WeiboAPI.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0B10D40EE9401BC3BF1041C1 /* CoboNative */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E3057474EB8A73F2246DC8D4 /* Build configuration list for PBXNativeTarget "CoboNative" */;
+			buildPhases = (
+				86064C9A8B339E4DFFE7A68E /* Sources */,
+				DB570B644C49FF90E6B421A2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CoboNative;
+			packageProductDependencies = (
+			);
+			productName = CoboNative;
+			productReference = 40BC3AEB8D779BF5543D61BA /* CoboNative.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A641587293C915CCFA484C3B /* CoboNativeTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 580FBDC3E8E3D3A1ED9B4F95 /* Build configuration list for PBXNativeTarget "CoboNativeTests" */;
+			buildPhases = (
+				0DF63DD4A255CCE52E13E036 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				69016498F51B8F8B0BF43EFF /* PBXTargetDependency */,
+			);
+			name = CoboNativeTests;
+			packageProductDependencies = (
+			);
+			productName = CoboNativeTests;
+			productReference = 7CF8565D3EBC8432EF96C3A0 /* CoboNativeTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		B66A06AAC9B78EC72DB62468 /* CoboNativeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA735E8F67AD1BA9C4E5A6C6 /* Build configuration list for PBXNativeTarget "CoboNativeUITests" */;
+			buildPhases = (
+				6D3DEBA593717F0722E762FF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9A02B71227F1B6B5D20B6662 /* PBXTargetDependency */,
+			);
+			name = CoboNativeUITests;
+			packageProductDependencies = (
+			);
+			productName = CoboNativeUITests;
+			productReference = 895D0DDF58210627F0B1F0A4 /* CoboNativeUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		61F8A76D3300750A2AB36AA0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					B66A06AAC9B78EC72DB62468 = {
+						TestTargetID = 0B10D40EE9401BC3BF1041C1;
+					};
+				};
+			};
+			buildConfigurationList = B952BDBFBF834B62908EB34D /* Build configuration list for PBXProject "CoboNative" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = B97FAFD884E7C8EF0045345B;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 0E3F2A24B559E6F561D84A8F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0B10D40EE9401BC3BF1041C1 /* CoboNative */,
+				A641587293C915CCFA484C3B /* CoboNativeTests */,
+				B66A06AAC9B78EC72DB62468 /* CoboNativeUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DB570B644C49FF90E6B421A2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CC32829423F54E698248DD01 /* Assets.xcassets in Resources */,
+				FEC01E669656D02B519299CE /* favicon.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0DF63DD4A255CCE52E13E036 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				38B318E43177F6C754EFC73F /* NativeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6D3DEBA593717F0722E762FF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F42DF5EA30610082227B0F9D /* FeedUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		86064C9A8B339E4DFFE7A68E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2E79D345EDB7593060F8861F /* AccountScreens.swift in Sources */,
+				2798665CB5BED980ECACEFD6 /* CoboApp.swift in Sources */,
+				6B7EA47740D8413B7702C354 /* DetailScreen.swift in Sources */,
+				A22438BD8E5EDAD0B4E08F35 /* FeedScreens.swift in Sources */,
+				C4F93D3F51925795EF403A37 /* Media.swift in Sources */,
+				5DC29F9838689C3E56981CB8 /* Models.swift in Sources */,
+				512E88CF42FF1C1DF37BBE4B /* PeopleScreens.swift in Sources */,
+				A421E72C7871599337FDD6B1 /* ScrollProbe.swift in Sources */,
+				0D5201703C265FECFCD9845D /* State.swift in Sources */,
+				1B813F82C760F25A19346516 /* WeiboAPI.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		69016498F51B8F8B0BF43EFF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0B10D40EE9401BC3BF1041C1 /* CoboNative */;
+			targetProxy = C7D8B6CBBB42448F467B0C35 /* PBXContainerItemProxy */;
+		};
+		9A02B71227F1B6B5D20B6662 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0B10D40EE9401BC3BF1041C1 /* CoboNative */;
+			targetProxy = 9515D31EDBA5BAC208D06E6F /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		03B468772C85BDE506E195C0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Cobo 原生版";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cobo.app.native;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		2B7F25DEB69BE89812ECFCD4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		33D19BDF10C63552500E47BE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cobo.app.native.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = CoboNative;
+			};
+			name = Release;
+		};
+		3AD7692F3CEE41BF94F74284 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		3EB5B62335A0A25C1BDBC76E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cobo.app.native.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CoboNative.app/CoboNative";
+			};
+			name = Debug;
+		};
+		679B059EE7FFEBDE0F86A1B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cobo.app.native.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CoboNative.app/CoboNative";
+			};
+			name = Release;
+		};
+		752ABA47ADF7928CEA12664F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cobo.app.native.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = CoboNative;
+			};
+			name = Debug;
+		};
+		7DB9FAB62BE4928CBCB3663F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Cobo 原生版";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cobo.app.native;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		580FBDC3E8E3D3A1ED9B4F95 /* Build configuration list for PBXNativeTarget "CoboNativeTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3EB5B62335A0A25C1BDBC76E /* Debug */,
+				679B059EE7FFEBDE0F86A1B1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		AA735E8F67AD1BA9C4E5A6C6 /* Build configuration list for PBXNativeTarget "CoboNativeUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				752ABA47ADF7928CEA12664F /* Debug */,
+				33D19BDF10C63552500E47BE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B952BDBFBF834B62908EB34D /* Build configuration list for PBXProject "CoboNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3AD7692F3CEE41BF94F74284 /* Debug */,
+				2B7F25DEB69BE89812ECFCD4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E3057474EB8A73F2246DC8D4 /* Build configuration list for PBXNativeTarget "CoboNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7DB9FAB62BE4928CBCB3663F /* Debug */,
+				03B468772C85BDE506E195C0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 61F8A76D3300750A2AB36AA0 /* Project object */;
+}

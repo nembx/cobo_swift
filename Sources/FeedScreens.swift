@@ -1,0 +1,135 @@
+import SwiftUI
+
+struct HomeScreen: View {
+    @Environment(Client.self) private var client
+    @State private var feed = Feed.recommended
+    @State private var compose = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("时间线", selection: $feed) {
+                ForEach([Feed.recommended, .following, .circle], id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
+            FeedScreen(feed: feed).id(feed)
+        }
+        .navigationTitle(client.demo ? "示例时间线" : "微博").navigationBarTitleDisplayMode(.inline)
+        .overlay(alignment: .bottomTrailing) {
+            if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
+        }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("写微博", systemImage: "square.and.pencil") { if client.signedIn { compose = true } else { client.loginSheet = true } }.disabled(client.demo) } }
+        .sheet(isPresented: $compose) { Composer(action: .publish) }
+    }
+}
+
+struct FeedScreen: View {
+    let feed: Feed
+    @Environment(Client.self) private var client
+    var body: some View {
+        if feed.needsAccount && !client.signedIn && !client.demo { LoginPrompt() }
+        else {
+            PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
+                if case .user(let author) = feed { ProfileHeader(author: author) }
+            } row: { PostRow(original: $0) }
+                .accessibilityIdentifier("post-list")
+        }
+    }
+}
+
+struct PostRow: View {
+    let original: Post
+    @Environment(Client.self) private var client
+    @Environment(\.navigate) private var navigate
+    var body: some View {
+        let post = client.changedPosts[original.id] ?? original
+        VStack(alignment: .leading, spacing: 9) {
+            AuthorLine(author: post.body.author, subtitle: [post.created, post.source].filter { !$0.isEmpty }.joined(separator: " · "))
+            Button { navigate(.post(post)) } label: {
+                Text(post.body.text.nonempty ?? "查看微博").lineLimit(6).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("open-post-" + post.id)
+            if let quote = post.quote {
+                Button { navigate(.post(post)) } label: { QuoteText(quote: quote, limit: 3) }.buttonStyle(.plain)
+            }
+            PostMedia(bodyContent: post.body.pictures.isEmpty && post.body.video == nil ? post.quote ?? post.body : post.body)
+            Button { navigate(.post(post)) } label: {
+                HStack(spacing: 20) {
+                    Label("\(post.reposts)", systemImage: "arrowshape.turn.up.right")
+                    Label("\(post.comments)", systemImage: "bubble.right")
+                    Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart")
+                }.font(.caption).foregroundStyle(.secondary)
+            }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
+        }.padding(.vertical, 6)
+        .contextMenu {
+            Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }
+            ShareLink(item: post.permalink)
+        }
+    }
+}
+
+struct AuthorLine: View {
+    let author: Author, subtitle: String
+    @Environment(\.navigate) private var navigate
+    var body: some View {
+        Button { if !author.id.isEmpty { navigate(.author(author)) } } label: {
+            HStack {
+                RemoteImage(url: author.avatar, pixels: 120, symbol: "person.fill").frame(width: 38, height: 38).clipShape(Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(author.name).font(.headline)
+                    if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+            }
+        }.buttonStyle(.plain)
+    }
+}
+
+struct QuoteText: View {
+    let quote: PostBody, limit: Int?
+    var body: some View {
+        Text("@\(quote.author.name)：\(quote.text)").lineLimit(limit).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct PhotoIndex: Identifiable { let id: Int }
+
+struct PostMedia: View {
+    let bodyContent: PostBody
+    @Environment(\.displayScale) private var scale
+    @State private var selected: PhotoIndex?
+    @State private var movie = false
+    var body: some View {
+        let pictures = bodyContent.pictures
+        if !pictures.isEmpty {
+            let columns = pictures.count == 1 ? 1 : pictures.count <= 4 ? 2 : 3
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: columns), spacing: 3) {
+                ForEach(pictures.indices, id: \.self) { index in
+                    Button { selected = PhotoIndex(id: index) } label: {
+                        Color.clear.aspectRatio(columns == 1 ? 1.8 : 1, contentMode: .fit)
+                            .overlay { RemoteImage(url: pictures[index].thumbnail, pixels: Int((columns == 1 ? 320 : 150) * scale)).allowsHitTesting(false) }
+                            .overlay(alignment: .bottomLeading) { if pictures[index].live != nil { Image(systemName: "livephoto").padding(4).background(.thinMaterial, in: Capsule()) } }
+                            .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("查看第 \(index + 1) 张图片")
+                }
+            }.frame(maxWidth: 500, alignment: .leading)
+            .fullScreenCover(item: $selected) { MediaGallery(pictures: pictures, selection: $0.id) }
+        }
+        if let video = bodyContent.video {
+            Button("播放视频", systemImage: "play.circle.fill") { movie = true }.buttonStyle(.bordered)
+                .sheet(isPresented: $movie) { MovieScreen(url: video) }
+        }
+    }
+}
+
+struct DiscoverScreen: View {
+    @Environment(Client.self) private var client
+    @Environment(\.navigate) private var navigate
+    @State private var text = ""
+    private func submit() { if let term = text.trimmingCharacters(in: .whitespacesAndNewlines).nonempty { navigate(.search(term)) } }
+    var body: some View {
+        PagedList(empty: "暂无热搜", fetch: { _ in
+            let terms = try await client.api.trends(); return Page(items: terms.enumerated().map { Trend(rank: $0.offset + 1, id: $0.element) }, next: nil)
+        }) { Text("实时热搜").font(.headline) } row: { item in
+            Button { navigate(.search(item.id)) } label: { HStack { Text("\(item.rank)").monospacedDigit().foregroundStyle(.secondary); Text(item.id) } }.buttonStyle(.plain)
+        }
+        .navigationTitle("发现").searchable(text: $text, prompt: "搜索微博或话题").onSubmit(of: .search, submit)
+    }
+    private struct Trend: Identifiable { let rank: Int, id: String }
+}
