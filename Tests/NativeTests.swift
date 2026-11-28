@@ -4,6 +4,17 @@ import WebKit
 @testable import CoboNative
 
 final class NativeTests: XCTestCase {
+    func testPhotoGridHeightIsStableBetweenListMeasurementPasses() {
+        for (columns, count) in [(1, 1), (2, 4), (3, 9)] {
+            let grid = PostPhotoGrid(columns: columns)
+            let first = grid.geometry(width: 350, count: count), next = grid.geometry(width: 350 + 1.0 / 3, count: count)
+            XCTAssertEqual(first.size, next.size); XCTAssertEqual(first.tile, next.tile)
+            XCTAssertEqual(first.size.height, first.tile.height * CGFloat(columns) + CGFloat(columns - 1) * 3)
+            XCTAssertLessThanOrEqual(first.tile.width * CGFloat(columns) + CGFloat(columns - 1) * 3, first.size.width)
+            XCTAssertEqual(grid.geometry(width: 760, count: count).size.width, 500)
+        }
+    }
+
     func testCardsKeepLargeIDsQuotesAndThumbnails() throws {
         let value = try JSONSerialization.jsonObject(with: Data(#"{"cards":[{"card_group":[{"mblog":{"id":9007199254740993,"text":"A<br>摄影 &amp; <img alt='[笑]' src='x'>","user":{"id":1,"screen_name":"张三"},"retweeted_status":{"id":2,"text":"原文"},"pics":[{"url":"//wx1.sinaimg.cn/thumb/p.jpg","large":{"url":"https://wx1.sinaimg.cn/large/p.jpg"}}]}},{"mblog":{"id":4,"mark":"foo|WeiboADNatural"}}]}],"cardlistInfo":{"since_id":9007199254740995}}"#.utf8)) as! JSONObject
         let page = FeedParser.parse(value, feed: .recommended, cursor: nil)

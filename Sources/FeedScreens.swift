@@ -99,6 +99,31 @@ struct QuoteText: View {
 
 private struct PhotoIndex: Identifiable { let id: Int }
 
+struct PostPhotoGrid: Layout {
+    let columns: Int
+    private let gap: CGFloat = 3
+
+    func geometry(width: CGFloat, count: Int) -> (tile: CGSize, size: CGSize) {
+        let available = min(500, max(0, width)).rounded(.down)
+        let tileWidth = max(0, ((available - CGFloat(columns - 1) * gap) / CGFloat(columns)).rounded(.down))
+        let tileHeight = columns == 1 ? (tileWidth / 1.8).rounded(.down) : tileWidth
+        let rows = (count + columns - 1) / columns
+        return (CGSize(width: tileWidth, height: tileHeight), CGSize(width: available, height: CGFloat(rows) * tileHeight + CGFloat(max(0, rows - 1)) * gap))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        geometry(width: proposal.width ?? 320, count: subviews.count).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let tile = geometry(width: bounds.width, count: subviews.count).tile
+        for (index, subview) in subviews.enumerated() {
+            let origin = CGPoint(x: bounds.minX + CGFloat(index % columns) * (tile.width + gap), y: bounds.minY + CGFloat(index / columns) * (tile.height + gap))
+            subview.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(tile))
+        }
+    }
+}
+
 struct PostMedia: View {
     let bodyContent: PostBody
     @Environment(\.displayScale) private var scale
@@ -108,16 +133,16 @@ struct PostMedia: View {
         let pictures = bodyContent.pictures
         if !pictures.isEmpty {
             let columns = pictures.count == 1 ? 1 : pictures.count <= 4 ? 2 : 3
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: columns), spacing: 3) {
+            PostPhotoGrid(columns: columns) {
                 ForEach(pictures.indices, id: \.self) { index in
                     Button { selected = PhotoIndex(id: index) } label: {
-                        Color.clear.aspectRatio(columns == 1 ? 1.8 : 1, contentMode: .fit)
+                        Color.clear
                             .overlay { RemoteImage(url: pictures[index].thumbnail, pixels: Int((columns == 1 ? 320 : 150) * scale)).allowsHitTesting(false) }
                             .overlay(alignment: .bottomLeading) { if pictures[index].live != nil { Image(systemName: "livephoto").padding(4).background(.thinMaterial, in: Capsule()) } }
                             .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("查看第 \(index + 1) 张图片")
                 }
-            }.frame(maxWidth: 500, alignment: .leading)
+            }
             .fullScreenCover(item: $selected) { MediaGallery(pictures: pictures, selection: $0.id) }
         }
         if let video = bodyContent.video {
