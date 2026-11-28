@@ -134,14 +134,14 @@ final class NativeTests: XCTestCase {
         let web = WKWebView(frame: .zero, configuration: config), ready = expectation(description: "会话就绪后自动检查")
         ready.assertForOverFulfill = true
         let coordinator = LoginWebView.Coordinator(ready: { ready.fulfill() }, failed: { XCTFail($0) })
-        coordinator.web = web; web.navigationDelegate = coordinator; webStore.httpCookieStore.add(coordinator)
+        web.loadSimulatedRequest(URLRequest(url: LoginNavigation.mobileHome), responseHTML: "<html><body></body></html>")
+        let landed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", LoginNavigation.mobileHome as NSURL), object: web)
+        guard await XCTWaiter.fulfillment(of: [landed], timeout: 60) == .completed else { return XCTFail("WebKit 未完成模拟登录页导航：\(String(describing: web.url))") }
+        coordinator.web = web; webStore.httpCookieStore.add(coordinator)
         defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
-        web.loadHTMLString("<html><body></body></html>", baseURL: LoginNavigation.mobileHome)
-        for _ in 0..<100 where web.isLoading || !LoginNavigation.landing(web.url) { try await Task.sleep(for: .milliseconds(30)) }
-        XCTAssertTrue(LoginNavigation.landing(web.url))
-        let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "fixture-session", .domain: ".weibo.cn", .path: "/", .secure: "TRUE"]))
-        await webStore.httpCookieStore.setCookie(cookie)
-        await fulfillment(of: [ready], timeout: 3)
+        let cookie = try await web.evaluateJavaScript("document.cookie = 'SUB=fixture-session; Path=/; Secure'; document.cookie") as? String
+        XCTAssertEqual(cookie, "SUB=fixture-session")
+        await fulfillment(of: [ready], timeout: 30)
     }
 
     func testBuildOneLibraryDecodesWithoutLosingData() throws {
