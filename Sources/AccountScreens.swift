@@ -8,13 +8,14 @@ struct AccountScreen: View {
     @AppStorage("app.textSize") private var textSize = AppTextSize.system
     @State private var confirmLogout = false
     @State private var compose = false
+    @State private var profile: ProfileInfo?
 
     var body: some View {
         List {
             Section {
                 if let uid = client.uid {
                     let account = Author(["id": uid, "screen_name": "我的微博"])
-                    ProfileHeader(author: account, opensTimeline: true).id(uid)
+                    ProfileHeader(author: account, info: $profile, opensTimeline: true).id(uid)
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
@@ -82,7 +83,7 @@ struct InboxScreen: View {
                 PagedList(empty: "暂时没有私信", fetch: { try await client.api.inbox($0) }) { EmptyView() } row: { item in
                     NavigationLink(value: Route.chat(item)) {
                         HStack(spacing: 12) {
-                            Image(systemName: item.isGroup ? "person.2.fill" : "bubble.left.fill").foregroundStyle(.tint).frame(width: 40, height: 40).background(CoboDesign.canvas, in: Circle()).accessibilityHidden(true)
+                            MessageAvatar(url: item.avatar, group: item.isGroup)
                             VStack(alignment: .leading, spacing: 4) { Text(item.name).font(.headline); Text(item.excerpt).font(.subheadline).lineLimit(2).foregroundStyle(.secondary) }
                         }
                     }.coboReadingCard()
@@ -99,13 +100,25 @@ struct ChatScreen: View {
     @State private var refreshID = UUID()
     var body: some View {
         PagedList(empty: "暂无消息", fetch: { try await client.api.chat(conversation, cursor: $0) }) { Text("最新消息").font(.caption).foregroundStyle(.secondary) } row: { entry in
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(entry.sender == client.uid ? "我" : conversation.isGroup ? entry.sender : conversation.name) · \(entry.date)").font(.caption).foregroundStyle(.secondary)
-                Text(entry.text).textSelection(.enabled)
+            HStack(alignment: .top, spacing: 10) {
+                MessageAvatar(url: entry.avatar(in: conversation))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(entry.sender == client.uid ? "我" : entry.senderName ?? (conversation.isGroup ? entry.sender : conversation.name)) · \(entry.date)").font(.caption).foregroundStyle(.secondary)
+                    Text(entry.text).textSelection(.enabled)
+                }
             }
         }.id(refreshID).navigationTitle(conversation.name).navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("发私信", systemImage: "square.and.pencil") { compose = true } }
         .sheet(isPresented: $compose) { Composer(action: .message(conversation), onSent: { refreshID = UUID() }) }
+    }
+}
+
+private struct MessageAvatar: View {
+    let url: URL?
+    var group = false
+    var body: some View {
+        RemoteImage(url: url, pixels: 120, symbol: group ? "person.2.fill" : "person.fill")
+            .frame(width: 40, height: 40).clipShape(Circle()).accessibilityHidden(true)
     }
 }
 

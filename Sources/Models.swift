@@ -126,7 +126,8 @@ struct Author: Codable, Hashable, Identifiable {
     init(_ json: JSONObject) {
         id = json.string("idstr").nonempty ?? json.string("id")
         name = json.string("screen_name").nonempty ?? "微博用户"
-        avatar = json.string("profile_image_url").mediaURL ?? json.string("avatar_hd").mediaURL
+        avatar = ["profile_image_url", "avatar_hd", "avatar_large", "avatar", "round_profile_image_url"]
+            .lazy.compactMap { json.string($0).mediaURL }.first
     }
 }
 

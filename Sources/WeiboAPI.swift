@@ -40,6 +40,7 @@ enum Writing: Hashable {
 
 struct Conversation: Identifiable, Hashable {
     let id: String, name: String, excerpt: String, recipient: String, isGroup: Bool
+    let avatar: URL?
 
     init?(_ json: JSONObject) {
         let author = Author(json.object("user"))
@@ -47,16 +48,28 @@ struct Conversation: Identifiable, Hashable {
         let group = params.first { $0.name == "gid" }?.value?.nonempty
         guard let target = group ?? params.first(where: { $0.name == "uid" })?.value?.nonempty ?? author.id.nonempty else { return nil }
         recipient = target; isGroup = group != nil; id = (isGroup ? "group-" : "user-") + target
-        name = author.name; excerpt = Markup.text(json.string("text"))
+        avatar = isGroup ? json.string("group_avatar").mediaURL ?? json.string("avatar").mediaURL : author.avatar ?? json.string("avatar").mediaURL
+        name = (isGroup ? json.string("group_name").nonempty : nil) ?? author.name; excerpt = Markup.text(json.string("text"))
     }
 }
 
 struct ChatEntry: Identifiable {
     let id: String, sender: String, text: String, date: String
-    init?(_ json: JSONObject) {
+    let senderName: String?, senderAvatar: URL?
+    init?(_ json: JSONObject, users: JSONObject = [:]) {
         guard let identifier = json.string("id").nonempty else { return nil }
-        id = identifier; sender = json.string("sender_id").nonempty ?? json.object("from_user").string("id")
+        let user = json["from_user"] as? JSONObject ?? json.object("sender"), author = Author(user)
+        let senderID = json.string("sender_id").nonempty ?? author.id
+        id = identifier; sender = senderID
+        let directory = users.object(senderID), listed = Author(directory)
+        let embeddedMatches = author.id.isEmpty || author.id == senderID, listedMatches = listed.id.isEmpty || listed.id == senderID
+        senderName = (embeddedMatches ? user.string("screen_name").nonempty : nil) ?? (listedMatches ? directory.string("screen_name").nonempty : nil)
+        senderAvatar = (embeddedMatches ? author.avatar : nil) ?? (listedMatches ? listed.avatar : nil)
         text = Markup.text(json.string("text")).nonempty ?? "[附件]"; date = json.string("created_at")
+    }
+
+    func avatar(in conversation: Conversation) -> URL? {
+        senderAvatar ?? (!conversation.isGroup && sender == conversation.recipient ? conversation.avatar : nil)
     }
 }
 
@@ -282,7 +295,8 @@ actor WeiboAPI {
         var query = [conversation.isGroup ? "gid" : "uid": conversation.recipient, "count": "20"]
         query["max_id"] = cursor
         let data = try await request(conversation.isGroup ? "api/groupchat/list" : "api/chat/list", query: query).object("data")
-        var entries = data.objects("msgs").compactMap(ChatEntry.init); if conversation.isGroup { entries.reverse() }
+        let users = data.object("users")
+        var entries = data.objects("msgs").compactMap { ChatEntry($0, users: users) }; if conversation.isGroup { entries.reverse() }
         let next = entries.count < 20 ? nil : entries.last?.id
         return Page(items: entries, next: next == cursor ? nil : next)
     }

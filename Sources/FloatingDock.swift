@@ -49,15 +49,20 @@ struct CoboTabShell: View {
     @State private var compose = false
     @State private var lastFeedTap: ContinuousClock.Instant?
     @State private var feedRefresh: UUID?
+    @State private var feedScrolled = false
+    @State private var topRequest = 0
 
     var body: some View {
         TabView(selection: $selection) {
-            NavRoot(path: $feedPath) { HomeScreen(refresh: $feedRefresh) }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
+            NavRoot(path: $feedPath) { HomeScreen(refresh: $feedRefresh, scrolled: $feedScrolled, topRequest: topRequest) }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
             NavRoot(path: $messagesPath) { InboxScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.messages)
             NavRoot(path: $profilePath) { AccountScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.profile)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !showingDetail { FloatingDock(selection: selection, choose: choose, refresh: refreshFeed, shortcutAction: run) }
+            if !showingDetail {
+                FloatingDock(selection: selection, compact: selection == .feed && feedPath.isEmpty && feedScrolled,
+                             choose: choose, refresh: refreshFeed, shortcutAction: run, scrollToTop: { topRequest += 1 })
+            }
         }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
     }
@@ -92,7 +97,8 @@ struct CoboTabShell: View {
 }
 
 private struct FloatingDock: View {
-    let selection: DockItem, choose: (DockItem) -> Void, refresh: () -> Void, shortcutAction: (DockShortcut) -> Void
+    let selection: DockItem, compact: Bool
+    let choose: (DockItem) -> Void, refresh: () -> Void, shortcutAction: (DockShortcut) -> Void, scrollToTop: () -> Void
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,7 +107,7 @@ private struct FloatingDock: View {
 
     var body: some View {
         let items = DockItem.ordered(order)
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 5 : 8) {
             if let pinned = DockShortcut(rawValue: shortcut) {
                 Menu {
                     ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
@@ -113,32 +119,37 @@ private struct FloatingDock: View {
                 ForEach(items.prefix(3)) { item in
                     Button { choose(item) } label: {
                         VStack(spacing: 2) {
-                            Image(systemName: item.icon).symbolVariant(selection == item ? .fill : .none).font(.system(size: 20, weight: .medium))
-                            if !typeSize.isAccessibilitySize { Text(item.title).font(.caption2.weight(.semibold)).lineLimit(1) }
-                        }.foregroundStyle(selection == item ? Color.primary : .secondary)
-                            .frame(maxWidth: .infinity).frame(height: 48)
-                            .background { if selection == item { Capsule().fill(.primary.opacity(0.12)).matchedGeometryEffect(id: "selection", in: highlight) } }
+                            Image(systemName: item.icon).symbolVariant(selection == item ? .fill : .none).font(.system(size: compact ? 18 : 20, weight: .medium))
+                            if !compact && !typeSize.isAccessibilitySize { Text(item.title).font(.caption2.weight(.semibold)).lineLimit(1) }
+                        }.foregroundStyle(selection == item ? Color.blue : .secondary)
+                            .frame(minWidth: 44, maxWidth: .infinity).frame(height: compact ? 44 : 48)
+                            .background { if selection == item { Capsule().fill(.blue.opacity(0.16)).matchedGeometryEffect(id: "selection", in: highlight) } }
                             .contentShape(Capsule())
                     }.buttonStyle(.plain).accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
                         .accessibilityAddTraits(selection == item ? .isSelected : [])
                         .accessibilityActions { if item == .feed { Button("刷新时间线", action: refresh) } }
                 }
-            }.padding(4).coboGlass(in: Capsule())
+            }.padding(compact ? 2 : 4).coboGlass(in: Capsule())
             if let item = items.last {
                 Button { choose(item) } label: { circleIcon(item.icon, selected: item == selection) }
                     .buttonStyle(.plain).accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
                     .accessibilityAddTraits(selection == item ? .isSelected : [])
                     .accessibilityActions { if item == .feed { Button("刷新时间线", action: refresh) } }
             }
-        }.frame(maxWidth: 396).padding(.horizontal, 12).padding(.vertical, 4)
+            if compact {
+                Button(action: scrollToTop) { circleIcon("arrow.up.to.line") }
+                    .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
+            }
+        }.frame(maxWidth: compact ? 308 : 396).padding(.horizontal, 12).padding(.vertical, compact ? 2 : 4)
             .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selection)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: compact)
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
 
     private func circleIcon(_ name: String, selected: Bool = false) -> some View {
-        Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: 22, weight: .medium))
-            .foregroundStyle(.primary).frame(width: 56, height: 56)
-            .background(.primary.opacity(selected ? 0.12 : 0), in: Circle())
+        Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: compact ? 18 : 22, weight: .medium))
+            .foregroundStyle(selected ? Color.blue : .primary).frame(width: compact ? 44 : 56, height: compact ? 44 : 56)
+            .background(.blue.opacity(selected ? 0.16 : 0), in: Circle())
             .coboGlass(in: Circle()).contentShape(Circle())
     }
 }

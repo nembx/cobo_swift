@@ -3,13 +3,21 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct ImageRequest: Hashable {
+    let url: URL, pixels: Int
+    var key: NSString { "\(pixels)|\(url.absoluteString)" as NSString }
+}
+
 actor ImagePipeline {
     static let shared = ImagePipeline()
-    private let cache = NSCache<NSString, UIImage>()
+    private final class DecodedImages: @unchecked Sendable {
+        let cache = NSCache<NSString, UIImage>()
+        init() { cache.totalCostLimit = 48 * 1024 * 1024 }
+    }
+    private let memory = DecodedImages()
     private let session: URLSession
 
     init() {
-        cache.totalCostLimit = 48 * 1024 * 1024
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.httpShouldSetCookies = false
         config.httpMaximumConnectionsPerHost = 4; config.timeoutIntervalForRequest = 20
@@ -21,16 +29,18 @@ actor ImagePipeline {
         CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary)
     }
 
+    fileprivate nonisolated func cached(_ request: ImageRequest) -> UIImage? { memory.cache.object(forKey: request.key) }
+
     func image(_ url: URL, pixels: Int) async throws -> UIImage {
-        let key = "\(pixels)|\(url.absoluteString)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
+        let key = ImageRequest(url: url, pixels: pixels).key
+        if let cached = memory.cache.object(forKey: key) { return cached }
         #if DEBUG && targetEnvironment(simulator)
         if let fixture = UITestTransport.imageData(for: url) {
             return try decode(CGImageSourceCreateWithData(fixture as CFData, nil), pixels: pixels, key: key)
         }
         #endif
         return try await withMediaFile(at: url) { local in
-            if let cached = cache.object(forKey: key) { return cached }
+            if let cached = memory.cache.object(forKey: key) { return cached }
             return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key)
         }
     }
@@ -63,7 +73,7 @@ actor ImagePipeline {
 
     private func decode(_ source: CGImageSource?, pixels: Int, key: NSString) throws -> UIImage {
         guard let source, let cg = Self.thumbnail(source, pixels: pixels) else { throw ServiceError.invalid }
-        let image = UIImage(cgImage: cg); cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+        let image = UIImage(cgImage: cg); memory.cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         return image
     }
 
@@ -75,25 +85,29 @@ actor ImagePipeline {
 
 struct RemoteImage: View {
     let url: URL?, pixels: Int
-    var fit = false, symbol = "photo"
-    @State private var loaded: UIImage?
-    @State private var failed = false
+    var symbol = "photo"
+    @State private var result: (request: ImageRequest, image: UIImage?)?
 
     var body: some View {
+        let request = url.map { ImageRequest(url: $0, pixels: pixels) }
+        let matching = result?.request == request ? result : nil
+        let loaded = matching?.image ?? request.flatMap(ImagePipeline.shared.cached)
         GeometryReader { geometry in
             ZStack {
                 Color(uiColor: .secondarySystemFill)
                 if let loaded {
-                    Image(uiImage: loaded).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
-                } else { Image(systemName: failed ? "photo.badge.exclamationmark" : symbol).foregroundStyle(.secondary) }
+                    Image(uiImage: loaded).resizable().scaledToFill()
+                } else { Image(systemName: matching != nil && symbol == "photo" ? "photo.badge.exclamationmark" : symbol).foregroundStyle(.secondary) }
             }
             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }
-        .task(id: url) {
-            loaded = nil; failed = false
-            guard let url else { return }
-            do { let result = try await ImagePipeline.shared.image(url, pixels: pixels); try Task.checkCancellation(); loaded = result }
-            catch { if !Task.isCancelled { failed = true } }
+        .task(id: request) {
+            guard let request else { result = nil; return }
+            if result?.request == request, result?.image != nil { return }
+            do {
+                let image = try await ImagePipeline.shared.image(request.url, pixels: request.pixels)
+                try Task.checkCancellation(); result = (request, image)
+            } catch { if !Task.isCancelled { result = (request, nil) } }
         }
     }
 }
@@ -103,6 +117,8 @@ struct MediaGallery: View {
     @State var selection: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drag: CGFloat = 0
     @State private var saving: Int?
     @State private var export: OriginalImageExport?
     @State private var saveError: String?
@@ -110,25 +126,43 @@ struct MediaGallery: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geometry in
-                TabView(selection: $selection) {
-                    ForEach(pictures.indices, id: \.self) { index in
-                        ZoomPhoto(url: pictures[index].original, pixels: min(4096, Int(max(geometry.size.width, geometry.size.height) * scale * 1.5))).tag(index)
-                    }
-                }.tabViewStyle(.page(indexDisplayMode: .never))
-            }
-            .background(Color.black).navigationTitle("\(selection + 1) / \(pictures.count)").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                ToolbarItem {
-                    if saving != nil { ProgressView().accessibilityLabel("正在准备原图") }
-                    else { Button("保存原图到文件", systemImage: "square.and.arrow.down") { saving = selection } }
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    TabView(selection: $selection) {
+                        ForEach(pictures.indices, id: \.self) { index in
+                            ZoomPhoto(url: pictures[index].original, pixels: min(4096, max(1, Int(max(geometry.size.width, geometry.size.height) * scale * 1.5))), active: index == selection, onDrag: trackDrag, close: { dismiss() })
+                                .tag(index)
+                        }
+                    }.tabViewStyle(.page(indexDisplayMode: .never)).ignoresSafeArea()
+                        .scaleEffect(reduceMotion ? 1 : 1 - min(drag / 1600, 0.14)).offset(y: reduceMotion ? 0 : drag)
+                    VStack {
+                        Text("\(selection + 1) / \(pictures.count)").font(.subheadline.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 6).background(.black.opacity(0.65), in: Capsule())
+                            .accessibilityIdentifier("gallery-count")
+                            .accessibilityAdjustableAction { direction in
+                                if direction == .increment { selection = min(pictures.count - 1, selection + 1) }
+                                else if direction == .decrement { selection = max(0, selection - 1) }
+                            }
+                        Spacer()
+                        HStack {
+                            Button { dismiss() } label: { icon("关闭", "xmark") }.coboGlass(in: Circle())
+                            Spacer()
+                            HStack(spacing: 4) {
+                                if let url = pictures[selection].live {
+                                    NavigationLink { MovieContent(url: url, isLivePhoto: true) } label: { icon("播放实况", "livephoto") }
+                                }
+                                if saving != nil { ProgressView().frame(width: 46, height: 46).accessibilityLabel("正在准备原图") }
+                                else { Button { saving = selection } label: { icon("保存原图到文件", "square.and.arrow.down") } }
+                                if !pictures[selection].original.isFileURL {
+                                    ShareLink(item: pictures[selection].original) { icon("分享图片链接", "square.and.arrow.up") }
+                                }
+                            }.disabled(saving != nil).coboGlass(in: Capsule())
+                        }.buttonStyle(.plain).padding(.horizontal, 18)
+                    }.foregroundStyle(.white).padding(.vertical, 8).opacity(max(0, 1 - drag / 150))
                 }
-                if let url = pictures[selection].live {
-                    ToolbarItem { NavigationLink { MovieContent(url: url, isLivePhoto: true) } label: { Label("播放实况", systemImage: "livephoto") }.disabled(saving != nil) }
-                }
-                if !pictures[selection].original.isFileURL { ToolbarItem { ShareLink(item: pictures[selection].original).disabled(saving != nil) } }
-            }
+            }.toolbar(.hidden, for: .navigationBar)
         }.preferredColorScheme(.dark)
+        .accessibilityAction(.escape) { dismiss() }
         .sheet(item: $export) { item in ImageExportPicker(item: item) { export = nil } }
         .alert("无法保存原图", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) { Button("好") {} } message: { Text(saveError ?? "") }
         .onChange(of: selection) { _, _ in saving = nil }
@@ -141,6 +175,16 @@ struct MediaGallery: View {
             } catch { if !Task.isCancelled { saveError = error.localizedDescription } }
             if !Task.isCancelled { saving = nil }
         }
+    }
+
+    private func icon(_ title: String, _ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .medium)).frame(width: 46, height: 46)
+            .contentShape(Rectangle()).accessibilityLabel(title)
+    }
+
+    private func trackDrag(_ distance: CGFloat) {
+        if distance == 0 { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { drag = 0 } }
+        else { drag = distance }
     }
 }
 
@@ -163,14 +207,104 @@ private struct ImageExportPicker: UIViewControllerRepresentable {
 }
 
 private struct ZoomPhoto: View {
-    let url: URL, pixels: Int
-    @State private var scale: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
+    private struct Load: Equatable { let image: ImageRequest, attempt: Int }
+    let url: URL, pixels: Int, active: Bool
+    let onDrag: (CGFloat) -> Void, close: () -> Void
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
 
     var body: some View {
-        RemoteImage(url: url, pixels: max(pixels, 1), fit: true).scaleEffect(min(4, max(1, scale * pinch)))
-            .simultaneousGesture(MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }.onEnded { scale = min(4, max(1, scale * $0.magnification)) })
-            .onTapGesture(count: 2) { scale = scale == 1 ? 2 : 1 }.clipped()
+        PhotoCanvas(image: image, active: active, onDrag: onDrag, close: close)
+            .accessibilityLabel("大图").accessibilityHint("轻点或下滑关闭，双击缩放")
+            .overlay {
+                if image == nil {
+                    if failed { Button("图片未载入，点此重试", systemImage: "arrow.clockwise") { attempt += 1 }.buttonStyle(.bordered) }
+                    else { ProgressView().tint(.white).allowsHitTesting(false) }
+                }
+            }
+            .task(id: Load(image: ImageRequest(url: url, pixels: pixels), attempt: attempt)) { await load() }
+    }
+
+    private func load() async {
+        failed = false
+        do {
+            let loaded = try await ImagePipeline.shared.image(url, pixels: pixels)
+            try Task.checkCancellation(); image = loaded; failed = false
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+}
+
+private struct PhotoCanvas: UIViewRepresentable {
+    let image: UIImage?, active: Bool
+    let onDrag: (CGFloat) -> Void, close: () -> Void
+    func makeUIView(context: Context) -> Viewport { Viewport() }
+    func updateUIView(_ view: Viewport, context: Context) {
+        view.onDrag = onDrag; view.close = close
+        if view.photo.image !== image { view.photo.image = image; view.fittedSize = .zero; view.setNeedsLayout() }
+        if !active && view.zoomScale != 1 { view.setZoomScale(1, animated: false) }
+    }
+
+    final class Viewport: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+        let photo = UIImageView()
+        var fittedSize = CGSize.zero
+        var onDrag: ((CGFloat) -> Void)?, close: (() -> Void)?
+        private lazy var slide = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+
+        init() {
+            super.init(frame: .zero)
+            delegate = self; maximumZoomScale = 4; contentInsetAdjustmentBehavior = .never
+            showsHorizontalScrollIndicator = false; showsVerticalScrollIndicator = false
+            panGestureRecognizer.isEnabled = false; addSubview(photo)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(zoomed(_:)))
+            doubleTap.numberOfTapsRequired = 2; tap.require(toFail: doubleTap)
+            slide.maximumNumberOfTouches = 1; slide.delegate = self
+            addGestureRecognizer(tap); addGestureRecognizer(doubleTap); addGestureRecognizer(slide)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.size != fittedSize, bounds.width > 0, bounds.height > 0, let image = photo.image else { return }
+            fittedSize = bounds.size; setZoomScale(1, animated: false)
+            let ratio = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            photo.frame = CGRect(origin: .zero, size: CGSize(width: image.size.width * ratio, height: image.size.height * ratio))
+            contentSize = photo.frame.size; centerPhoto(); contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        }
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPhoto(); panGestureRecognizer.isEnabled = zoomScale > 1.01 }
+        private func centerPhoto() {
+            let horizontal = max(0, (bounds.width - contentSize.width) / 2), vertical = max(0, (bounds.height - contentSize.height) / 2)
+            contentInset = UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
+        }
+        @objc private func tapped() { close?() }
+        @objc private func zoomed(_ tap: UITapGestureRecognizer) {
+            guard photo.image != nil else { return }
+            let animated = !UIAccessibility.isReduceMotionEnabled
+            if zoomScale > 1.01 { setZoomScale(1, animated: animated); return }
+            let point = tap.location(in: photo), size = CGSize(width: bounds.width / 2.5, height: bounds.height / 2.5)
+            zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: animated)
+        }
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === slide {
+                let velocity = slide.velocity(in: window)
+                return !isZooming && zoomScale <= 1.01 && velocity.y > abs(velocity.x) * 1.2
+            }
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === slide && other is UIPanGestureRecognizer
+        }
+        @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+            let distance = max(0, pan.translation(in: window).y)
+            switch pan.state {
+            case .changed: onDrag?(distance)
+            case .ended where distance > min(120, bounds.height * 0.18) || (distance > 32 && pan.velocity(in: window).y > 850): close?()
+            case .ended, .cancelled, .failed: onDrag?(0)
+            default: break
+            }
+        }
     }
 }
 
@@ -198,7 +332,7 @@ private struct MovieContent: View {
             if let player { VideoPlayer(player: player) }
             else if let failure { ContentUnavailableView { Label("无法播放", systemImage: "play.slash") } description: { Text(failure) } actions: { Button("重试") { attempt += 1 } } }
             else { ProgressView("正在准备播放…") }
-        }.navigationTitle(isLivePhoto ? "实况图" : "视频").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(isLivePhoto ? "实况图" : "视频").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
         .toolbar { if !isLivePhoto { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } } }
         .task(id: attempt) {
             failure = nil

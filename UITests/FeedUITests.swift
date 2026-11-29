@@ -3,7 +3,7 @@ import UIKit
 
 final class FeedUITests: XCTestCase {
     private enum VideoFixture { case original, quotedWithPhoto, detailOnlyPoster, brokenPoster }
-    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false) -> XCUIApplication {
+    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false) -> XCUIApplication {
         let picture = ["url": "https://fixture.invalid/photo.png"]
         let user = ["id": "2", "screen_name": "测试作者"]
         let now = Int(Date.now.timeIntervalSince1970)
@@ -12,6 +12,7 @@ final class FeedUITests: XCTestCase {
             post["created_at"] = now - 22500 - index * 3600
             if rich && index == 0 { post["text"] = "<a href='/u/2'>@测试作者</a><br>#城市散步# <img alt='[笑]' src='https://fixture.invalid/photo.png'><br>进入正文" }
             if index.isMultiple(of: 2) { post["pics"] = Array(repeating: picture, count: [1, 4, 9][(index / 2) % 3]) }
+            if index == 0 && galleryCount > 1 { post["pics"] = Array(repeating: picture, count: galleryCount) }
             if livePhoto && index == 0 { post["pics"] = [["url": "https://fixture.invalid/photo.png", "type": "livephoto", "videoSrc": "https://fixture.invalid/clip.mov"]] }
             if index % 3 == 1 { post["retweeted_status"] = ["user": user, "text": "引用内容"] }
             if let video, index == 0 {
@@ -36,6 +37,7 @@ final class FeedUITests: XCTestCase {
         }
         let routes: [String: Any] = ["/api/container/getIndex": ["ok": 1, "data": ["cards": cards, "userInfo": profile]], "/statuses/show": ["ok": 1, "data": detail], "/comments/hotflow": ["ok": 1, "data": ["data": [root]]], "/api/comments/show": ["ok": 1, "data": ["data": [["id": "3", "user": user, "text": "最新评论"]]]], "/comments/hotFlowChild": ["ok": 1, "data": [child]], "/api/statuses/repostTimeline": ["ok": 1, "data": ["data": [cards[1]["mblog"]!], "max": 1]]]
         var responses = routes.mapValues { try! JSONSerialization.data(withJSONObject: $0) }
+        if distinctRefresh { responses["/api/container/getIndex#refresh"] = Data(#"{"ok":1,"data":{"cards":[{"mblog":{"id":900,"text":"刷新后的微博"}}]}}"#.utf8) }
         responses["/ajax/statuses/editHistory"] = Data(#"{"ok":1,"max_page":1,"statuses":[{"text":"修订后的正文"},{"history_type":1,"text":"修改了可见范围"}]}"#.utf8)
         responses["/photo.png"] = UIImage(systemName: "photo.fill")!.pngData()!
         if livePhoto { responses["/clip.mov"] = Data("unavailable".utf8) }
@@ -56,7 +58,7 @@ final class FeedUITests: XCTestCase {
         let app = fixtureApp(livePhoto: true); app.buttons["查看第 1 张图片"].firstMatch.tap()
         app.buttons["播放实况"].tap()
         XCTAssertTrue(app.buttons["重试"].waitForExistence(timeout: 6)); app.navigationBars["实况图"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["1 / 1"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["gallery-count"].firstMatch.waitForExistence(timeout: 4))
     }
 
     @MainActor func testRichCardSeparatesMentionTopicAndBodyTaps() {
@@ -111,12 +113,37 @@ final class FeedUITests: XCTestCase {
         app.buttons["本地收藏"].tap()
         XCTAssertTrue(app.buttons["取消本地收藏"].exists)
         app.buttons["查看第 1 张图片"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["1 / 1"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["gallery-count"].firstMatch.waitForExistence(timeout: 3))
         app.buttons["关闭"].tap()
         app.navigationBars["微博正文"].buttons.firstMatch.tap()
         app.buttons["dock-profile"].tap()
         app.buttons["account-saved"].tap()
         XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor func testHomeDockCompactsAndReturnsToTopWithoutChangingChannels() {
+        let app = fixtureApp(distinctRefresh: true), top = app.buttons["dock-top"], publish = app.buttons["dock-publish"]
+        let expanded = publish.frame.height
+        XCTAssertFalse(top.exists)
+        app.collectionViews["post-list"].swipeUp(velocity: .fast)
+        XCTAssertTrue(top.waitForExistence(timeout: 4)); XCTAssertLessThan(publish.frame.height, expanded)
+        app.buttons["dock-messages"].tap(); XCTAssertFalse(top.exists)
+        app.buttons["dock-feed"].tap(); XCTAssertTrue(top.waitForExistence(timeout: 4))
+        top.tap(); XCTAssertTrue(top.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["open-post-1000"].isHittable); XCTAssertTrue(app.buttons["推荐"].isSelected)
+        XCTAssertEqual(publish.frame.height, expanded, accuracy: 1)
+    }
+
+    @MainActor func testGalleryPagingZoomAndOneHandedDismissal() {
+        let app = fixtureApp(galleryCount: 3), tile = app.buttons["查看第 2 张图片"].firstMatch
+        let count = app.descendants(matching: .any)["gallery-count"].firstMatch
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        tile.tap(); XCTAssertTrue(count.waitForExistence(timeout: 4)); XCTAssertEqual(count.label, "2 / 3")
+        app.swipeLeft(); XCTAssertEqual(count.label, "3 / 3")
+        middle.doubleTap(); middle.press(forDuration: 0.1, thenDragTo: lower); XCTAssertTrue(count.exists)
+        middle.doubleTap(); middle.press(forDuration: 0.1, thenDragTo: lower); XCTAssertTrue(count.waitForNonExistence(timeout: 4))
+        tile.tap(); XCTAssertTrue(count.waitForExistence(timeout: 4)); middle.tap(); XCTAssertTrue(count.waitForNonExistence(timeout: 4))
     }
 
     @MainActor func testVideoPosterRendersInFeedAndDetailWithoutPlayback() {

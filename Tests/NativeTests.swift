@@ -4,6 +4,22 @@ import WebKit
 @testable import CoboNative
 
 final class NativeTests: XCTestCase {
+    func testInboxAndChatUseTheRightParticipantsAvatar() throws {
+        let peer: JSONObject = ["id": 42, "screen_name": "对话者", "profile_image_url": "//fixture.invalid/peer.jpg"]
+        let direct = try XCTUnwrap(Conversation(["user": peer]))
+        let group = try XCTUnwrap(Conversation(["scheme": "weibo://chat?gid=7", "group_avatar": "//fixture.invalid/group.jpg", "group_name": "群聊"]))
+        XCTAssertEqual(direct.avatar?.absoluteString, "https://fixture.invalid/peer.jpg")
+        XCTAssertEqual(group.avatar?.lastPathComponent, "group.jpg")
+        let sparse = try XCTUnwrap(ChatEntry(["id": 1, "sender_id": 42]))
+        XCTAssertEqual(sparse.avatar(in: direct), direct.avatar); XCTAssertNil(sparse.avatar(in: group))
+        let member = try XCTUnwrap(ChatEntry(["id": 2, "from_user": peer]))
+        XCTAssertEqual(member.senderName, "对话者"); XCTAssertEqual(member.avatar(in: group), direct.avatar)
+        let listed = try XCTUnwrap(ChatEntry(["id": 4, "sender_id": 42], users: ["42": peer]))
+        XCTAssertEqual(listed.avatar(in: group), direct.avatar); XCTAssertEqual(listed.senderName, "对话者")
+        let outgoing = try XCTUnwrap(ChatEntry(["id": 3, "sender_id": 99]))
+        XCTAssertNil(outgoing.avatar(in: direct)); XCTAssertNil(Conversation(["user": ["id": 7]])?.avatar)
+    }
+
     func testPhotoGridHeightIsStableBetweenListMeasurementPasses() {
         for (columns, count) in [(1, 1), (2, 4), (3, 9)] {
             let grid = PostPhotoGrid(columns: columns)

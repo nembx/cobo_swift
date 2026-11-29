@@ -9,10 +9,10 @@ enum PeopleSource: Hashable {
 
 struct ProfileHeader: View {
     let author: Author
+    @Binding var info: ProfileInfo?
     var opensTimeline = false
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
-    @State private var info: ProfileInfo?
     @State private var error: String?
     @State private var busy = false
     @State private var reloadID = UUID()
@@ -43,10 +43,12 @@ struct ProfileHeader: View {
                     }.buttonStyle(.plain)
                     if author.id != client.uid { Button(info.following ? "取消关注" : "关注博主") { changeFollow() }.buttonStyle(.bordered).disabled(busy) }
                 }
-                if let error { Text(error).font(.caption); Button("重新加载资料") { self.error = nil; reloadID = UUID() }.buttonStyle(.borderless) }
+                if let error { Text(error).font(.caption); Button("重新加载资料") { reloadID = UUID() }.buttonStyle(.borderless) }
                 else if info == nil { ProgressView("正在加载资料").font(.caption) }
             }.padding(16)
-        }.background(CoboDesign.surface).clipShape(RoundedRectangle(cornerRadius: 18)).task(id: reloadID) { await load() }
+        }.background(CoboDesign.surface).clipShape(RoundedRectangle(cornerRadius: 18)).task(id: reloadID) {
+            if info?.author.id != author.id || error != nil { await load() }
+        }
     }
     private func stat(_ title: String, _ value: String?) -> some View {
         VStack(spacing: 3) { Text(value?.nonempty ?? "—").font(.headline.monospacedDigit()); Text(title).font(.caption).foregroundStyle(.secondary) }

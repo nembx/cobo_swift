@@ -1,12 +1,29 @@
 import SwiftUI
 
+private enum TimelineAnchor { case top }
+
 struct HomeScreen: View {
     @Binding var refresh: UUID?
+    @Binding var scrolled: Bool
+    let topRequest: Int
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var feed = Feed.recommended
 
     var body: some View {
-        FeedScreen(feed: feed, refresh: $refresh).id(feed)
+        ScrollViewReader { proxy in
+            let channel = feed
+            let position = Binding(get: { scrolled }, set: { if feed == channel { scrolled = $0 } })
+            let timeline = FeedScreen(feed: channel, refresh: $refresh, homeScrolled: position).id(channel)
+                .environment(\.defaultMinListRowHeight, 1)
+            Group {
+                if #available(iOS 18, *) {
+                    timeline.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 88 } action: { _, away in position.wrappedValue = away }
+                } else { timeline }
+            }.onChange(of: topRequest) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { proxy.scrollTo(TimelineAnchor.top, anchor: .top) }
+            }
+        }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
@@ -22,23 +39,30 @@ struct HomeScreen: View {
 
     private var channels: some View {
         Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following], id: \.self) { Text($0.title).tag($0) } }
-            .onChange(of: feed) { refresh = nil }
+            .onChange(of: feed) { refresh = nil; scrolled = false }
     }
 }
 
 struct FeedScreen: View {
     let feed: Feed
     var refresh: Binding<UUID?> = .constant(nil)
+    var homeScrolled: Binding<Bool>?
+    @State private var profile: ProfileInfo?
     @Environment(Client.self) private var client
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
             PagedList(empty: "没有找到微博", refresh: refresh, restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
-                if case .user(let author) = feed {
-                    ProfileHeader(author: author).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                if let homeScrolled {
+                    let anchor = Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
+                    if #available(iOS 18, *) { anchor }
+                    else { anchor.onAppear { homeScrolled.wrappedValue = false }.onDisappear { homeScrolled.wrappedValue = true } }
+                } else if case .user(let author) = feed {
+                    ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-            } row: { PostRow(original: $0) }
+            } row: { PostRow(original: $0, timeline: homeScrolled != nil) }
                 .accessibilityIdentifier("post-list")
         }
     }
@@ -46,6 +70,7 @@ struct FeedScreen: View {
 
 struct PostRow: View {
     let original: Post
+    var timeline = false
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
     var body: some View {
@@ -65,12 +90,23 @@ struct PostRow: View {
                     Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart").foregroundStyle(post.liked ? Color.pink : .secondary)
                 }.font(.footnote).monospacedDigit().foregroundStyle(.secondary).padding(.top, 3).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
-        }.coboReadingCard()
+        }.modifier(PostRowSurface(timeline: timeline))
         .contextMenu {
             ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }
             ShareLink(item: post.permalink)
         }
+    }
+}
+
+private struct PostRowSurface: ViewModifier {
+    let timeline: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if timeline {
+            content.padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(CoboDesign.surface).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        } else { content.coboReadingCard() }
     }
 }
 
