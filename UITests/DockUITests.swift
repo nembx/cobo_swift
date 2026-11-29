@@ -36,6 +36,13 @@ final class DockUITests: XCTestCase {
         }
     }
 
+    @MainActor func testSingleTapOpensFeedWithoutRefreshing() throws {
+        let app = try launch(refreshedPage: true), feed = app.buttons["dock-feed"]
+        app.buttons["dock-messages"].tap(); feed.tap()
+        XCTAssertTrue(feed.isSelected); XCTAssertTrue(app.buttons["open-post-720"].isHittable)
+        XCTAssertFalse(app.buttons["open-post-900"].exists)
+    }
+
     @MainActor func testDragAcrossReorderedTabsCommitsOnlyInsideTheStrip() throws {
         let app = try launch(order: "feed,publish,profile,messages"), feed = app.buttons["dock-feed"], profile = app.buttons["dock-profile"]
         let center = CGVector(dx: 0.5, dy: 0.5)

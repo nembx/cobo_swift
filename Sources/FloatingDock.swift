@@ -120,19 +120,22 @@ private struct FloatingDock: View {
             ZStack {
                 if compact {
                     Button(action: expand) {
-                        Image(systemName: "ellipsis").font(.title3.weight(.bold)).foregroundStyle(Color(uiColor: .label))
+                        Image(systemName: selection.icon).symbolVariant(.fill).font(.title3.weight(.semibold)).foregroundStyle(.blue)
                             .frame(width: 50, height: 50).contentShape(Circle())
                     }.buttonStyle(.plain).accessibilityLabel("展开底栏").accessibilityIdentifier("dock-expand")
-                        .contextMenu { Button("回到顶部", systemImage: "arrow.up.to.line", action: scrollToTop) }
-                        .accessibilityHint("长按可回到顶部").accessibilityAction(named: "回到顶部", scrollToTop)
+                        .accessibilityHint("在当前阅读位置展开导航按钮")
                 } else {
                     tabStrip(Array(items.prefix(3))).padding(4)
                 }
             }.background { Color.clear.coboGlass(in: Capsule(), interactive: !reduceMotion) }
-            if !compact, let item = items.last {
+            if compact {
+                Spacer(minLength: 8)
+                Button(action: scrollToTop) { circleIcon("arrow.up.to.line", diameter: 50) }
+                    .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
+            } else if let item = items.last {
                 destination(item) { circleIcon(item.icon, selected: item == selection) }
             }
-        }.frame(maxWidth: 396).padding(.horizontal, 12).padding(.vertical, 4)
+        }.frame(maxWidth: compact ? .infinity : 396).padding(.horizontal, 12).padding(.vertical, 4)
             .animation(settle, value: compact)
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
@@ -201,28 +204,20 @@ private struct FloatingDock: View {
     }
 
     private func destination(_ item: DockItem, @ViewBuilder label: () -> some View) -> some View {
-        let button = Button { choose(item) } label: { label() }
+        let button = Button { choose(item) } label: { label() }.buttonStyle(.plain)
         return Group {
             if item == .feed {
-                button.buttonStyle(FeedTapStyle(refresh: refresh)).accessibilityAction(named: "刷新时间线", refresh)
-            } else { button.buttonStyle(.plain) }
+                button.simultaneousGesture(TapGesture(count: 2).onEnded(refresh))
+                    .accessibilityAction(named: "刷新时间线", refresh)
+            } else { button }
         }.accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
             .accessibilityAddTraits(selection == item ? .isSelected : [])
     }
 
-    private func circleIcon(_ name: String, selected: Bool = false) -> some View {
+    private func circleIcon(_ name: String, selected: Bool = false, diameter: CGFloat = 56) -> some View {
         Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: 22, weight: .medium))
-            .foregroundStyle(selected ? Color.blue : .primary).frame(width: 56, height: 56)
+            .foregroundStyle(selected ? Color.blue : .primary).frame(width: diameter, height: diameter)
             .background(.blue.opacity(selected ? 0.16 : 0), in: Circle())
             .coboGlass(in: Circle(), interactive: !reduceMotion).contentShape(Circle())
-    }
-}
-
-private struct FeedTapStyle: PrimitiveButtonStyle {
-    let refresh: () -> Void
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { taps in
-            switch taps { case .first: refresh(); case .second: configuration.trigger() }
-        }).accessibilityAction { configuration.trigger() }
     }
 }

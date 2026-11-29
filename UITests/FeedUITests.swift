@@ -123,16 +123,25 @@ final class FeedUITests: XCTestCase {
 
     @MainActor func testHomeDockCompactsAndReturnsToTopWithoutChangingChannels() {
         let app = fixtureApp(distinctRefresh: true), expand = app.buttons["dock-expand"], publish = app.buttons["dock-publish"]
-        XCTAssertTrue(publish.isHittable); XCTAssertFalse(expand.exists)
+        let top = app.buttons["dock-top"]
+        XCTAssertTrue(publish.isHittable); XCTAssertFalse(expand.exists); XCTAssertFalse(top.exists)
         app.collectionViews["post-list"].swipeUp(velocity: .fast)
         XCTAssertTrue(expand.waitForExistence(timeout: 4)); XCTAssertEqual(expand.frame.width, expand.frame.height, accuracy: 1)
         for item in ["messages", "feed", "profile", "publish", "shortcut"] { XCTAssertFalse(app.buttons["dock-" + item].exists) }
-        let compact = XCTAttachment(screenshot: expand.screenshot()); compact.name = "收起后的底栏"; compact.lifetime = .keepAlways; add(compact)
+        XCTAssertTrue(top.isHittable); XCTAssertLessThan(expand.frame.maxX, app.frame.midX); XCTAssertGreaterThan(top.frame.minX, app.frame.midX)
+        let compact = XCTAttachment(screenshot: app.screenshot()); compact.name = "收起后的底栏"; compact.lifetime = .keepAlways; add(compact)
         expand.tap(); XCTAssertTrue(publish.waitForExistence(timeout: 4)); XCTAssertFalse(app.buttons["open-post-1000"].isHittable)
         app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].tap(); XCTAssertTrue(expand.waitForExistence(timeout: 4))
-        expand.press(forDuration: 1); app.buttons["回到顶部"].tap(); XCTAssertTrue(expand.waitForNonExistence(timeout: 5))
+        top.tap(); XCTAssertTrue(expand.waitForNonExistence(timeout: 5)); XCTAssertFalse(top.exists)
         XCTAssertTrue(app.buttons["open-post-1000"].isHittable); XCTAssertTrue(app.buttons["推荐"].isSelected)
         XCTAssertTrue(publish.isHittable)
+    }
+
+    @MainActor func testDoubleTapReturnsToScrolledFeedAndRefreshes() {
+        let app = fixtureApp(distinctRefresh: true)
+        app.collectionViews["post-list"].swipeUp(velocity: .fast)
+        app.buttons["dock-expand"].tap(); app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].doubleTap()
+        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testGalleryPagingZoomAndOneHandedDismissal() {
