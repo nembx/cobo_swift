@@ -26,6 +26,7 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           simulator=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone")) | .udid] | first // error("No available iPhone simulator")')
+          xcrun simctl bootstatus "$simulator" -b
           xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
             -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \

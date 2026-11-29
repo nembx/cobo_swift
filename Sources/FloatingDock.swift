@@ -47,7 +47,6 @@ struct CoboTabShell: View {
     @State private var messagesPath: [Route] = []
     @State private var profilePath: [Route] = []
     @State private var compose = false
-    @State private var lastFeedTap: ContinuousClock.Instant?
     @State private var feedRefresh: UUID?
     @State private var feedScrolled = false
     @State private var topRequest = 0
@@ -73,22 +72,16 @@ struct CoboTabShell: View {
     }
 
     private func choose(_ item: DockItem) {
-        if item == .feed {
-            let now = ContinuousClock.now
-            if let lastFeedTap, lastFeedTap.duration(to: now) <= .milliseconds(350) { refreshFeed(); return }
-            lastFeedTap = now
-        } else { lastFeedTap = nil }
         if item == .publish {
             if client.signedIn { compose = true } else { client.loginSheet = true }
         } else { selection = item }
     }
 
     private func refreshFeed() {
-        lastFeedTap = nil; feedPath.removeAll(); selection = .feed; feedRefresh = UUID()
+        feedPath.removeAll(); selection = .feed; feedRefresh = UUID()
     }
 
     private func run(_ action: DockShortcut) {
-        lastFeedTap = nil
         switch action {
         case .discover: feedPath = [.discover]; selection = .feed
         case .saved: profilePath = [.saved]; selection = .profile
@@ -117,7 +110,7 @@ private struct FloatingDock: View {
             }
             HStack(spacing: 0) {
                 ForEach(items.prefix(3)) { item in
-                    Button { choose(item) } label: {
+                    destination(item) {
                         VStack(spacing: 2) {
                             Image(systemName: item.icon).symbolVariant(selection == item ? .fill : .none).font(.system(size: compact ? 18 : 20, weight: .medium))
                             if !compact && !typeSize.isAccessibilitySize { Text(item.title).font(.caption2.weight(.semibold)).lineLimit(1) }
@@ -125,16 +118,11 @@ private struct FloatingDock: View {
                             .frame(minWidth: 44, maxWidth: .infinity).frame(height: compact ? 44 : 48)
                             .background { if selection == item { Capsule().fill(.blue.opacity(0.16)).matchedGeometryEffect(id: "selection", in: highlight) } }
                             .contentShape(Capsule())
-                    }.buttonStyle(.plain).accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
-                        .accessibilityAddTraits(selection == item ? .isSelected : [])
-                        .accessibilityActions { if item == .feed { Button("刷新时间线", action: refresh) } }
+                    }
                 }
             }.padding(compact ? 2 : 4).coboGlass(in: Capsule())
             if let item = items.last {
-                Button { choose(item) } label: { circleIcon(item.icon, selected: item == selection) }
-                    .buttonStyle(.plain).accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
-                    .accessibilityAddTraits(selection == item ? .isSelected : [])
-                    .accessibilityActions { if item == .feed { Button("刷新时间线", action: refresh) } }
+                destination(item) { circleIcon(item.icon, selected: item == selection) }
             }
             if compact {
                 Button(action: scrollToTop) { circleIcon("arrow.up.to.line") }
@@ -146,10 +134,29 @@ private struct FloatingDock: View {
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
 
+    private func destination(_ item: DockItem, @ViewBuilder label: () -> some View) -> some View {
+        let button = Button { choose(item) } label: { label() }
+        return Group {
+            if item == .feed {
+                button.buttonStyle(FeedTapStyle(refresh: refresh)).accessibilityAction(named: "刷新时间线", refresh)
+            } else { button.buttonStyle(.plain) }
+        }.accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
+            .accessibilityAddTraits(selection == item ? .isSelected : [])
+    }
+
     private func circleIcon(_ name: String, selected: Bool = false) -> some View {
         Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: compact ? 18 : 22, weight: .medium))
             .foregroundStyle(selected ? Color.blue : .primary).frame(width: compact ? 44 : 56, height: compact ? 44 : 56)
             .background(.blue.opacity(selected ? 0.16 : 0), in: Circle())
             .coboGlass(in: Circle()).contentShape(Circle())
+    }
+}
+
+private struct FeedTapStyle: PrimitiveButtonStyle {
+    let refresh: () -> Void
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { taps in
+            switch taps { case .first: refresh(); case .second: configuration.trigger() }
+        }).accessibilityAction { configuration.trigger() }
     }
 }

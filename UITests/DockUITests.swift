@@ -42,7 +42,9 @@ final class DockUITests: XCTestCase {
             app.buttons["dock-profile"].tap()
             let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "应用字号")).firstMatch
             if !picker.isHittable { app.swipeUp() }
-            picker.tap(); app.buttons[size].tap(); app.buttons["dock-feed"].tap()
+            picker.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+            let option = app.buttons[size]
+            XCTAssertTrue(option.waitForExistence(timeout: 8)); option.tap(); app.buttons["dock-feed"].tap()
         }
         select("标准"); let normal = app.buttons["open-post-720"].frame.height
         select("特大"); XCTAssertGreaterThan(app.buttons["open-post-720"].frame.height, normal)

@@ -328,8 +328,16 @@ final class NativeTests: XCTestCase {
     }
 
     @MainActor private func assertVerificationLink(_ link: String, opens expected: String?) async throws {
-        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
-        let web = LoginRequestRecorder(frame: .zero, configuration: config)
+        var page: LoginRequestRecorder?
+        for _ in 0..<2 {
+            let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+            let candidate = LoginRequestRecorder(frame: .zero, configuration: config)
+            candidate.loadSimulatedRequest(URLRequest(url: LoginNavigation.entry), responseHTML: "<html><body>验证</body></html>")
+            let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", LoginNavigation.entry as NSURL), object: candidate)
+            if await XCTWaiter.fulfillment(of: [loaded], timeout: 60) == .completed { page = candidate; break }
+            candidate.stopLoading()
+        }
+        let web = try XCTUnwrap(page, "WebKit 未能载入本地模拟登录页")
         let handled = expectation(description: "处理验证跳转或提示如何继续")
         web.onRequest = { request in
             guard let expected else { return XCTFail("不应加载被拒绝的地址") }
@@ -342,9 +350,6 @@ final class NativeTests: XCTestCase {
         })
         coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
         defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
-        web.loadSimulatedRequest(URLRequest(url: LoginNavigation.entry), responseHTML: "<html><body>验证</body></html>")
-        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", LoginNavigation.entry as NSURL), object: web)
-        guard await XCTWaiter.fulfillment(of: [loaded], timeout: 60) == .completed else { return XCTFail("模拟登录页未就绪") }
         _ = try await web.callAsyncJavaScript("location.href = link; return true", arguments: ["link": link], in: nil, contentWorld: .page)
         await fulfillment(of: [handled], timeout: 10)
         if expected == nil { XCTAssertEqual(web.url, LoginNavigation.entry) }
