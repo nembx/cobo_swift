@@ -9,6 +9,7 @@ struct CoboApp: App {
         return Client()
     }()
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("app.textSize") private var textSize = AppTextSize.system
 
     var body: some Scene {
         WindowGroup {
@@ -22,11 +23,12 @@ struct CoboApp: App {
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .sheet(isPresented: $client.loginSheet) { LoginScreen().environment(client) }
             .alert("存储错误", isPresented: Binding(get: { client.storageError != nil }, set: { if !$0 { client.storageError = nil } })) { Button("知道了") {} } message: { Text(client.storageError ?? "") }
+            .transformEnvironment(\.dynamicTypeSize) { $0 = textSize.resolve(system: $0) }
         }
     }
 }
 
-enum Route: Hashable { case post(Post), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), chat(Conversation) }
+enum Route: Hashable { case post(Post), editHistory(String), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), chat(Conversation) }
 private struct NavigateKey: EnvironmentKey { static let defaultValue: (Route) -> Void = { _ in } }
 extension EnvironmentValues {
     var navigate: (Route) -> Void {
@@ -44,6 +46,7 @@ struct NavRoot<Root: View>: View {
             root().navigationDestination(for: Route.self) { route in
                 switch route {
                 case .post(let post): DetailScreen(initial: post)
+                case .editHistory(let mid): EditHistoryScreen(mid: mid)
                 case .author(let author): FeedScreen(feed: .user(author)).navigationTitle(author.name)
                 case .search(let term): SearchScreen(term: term)
                 case .discover: DiscoverScreen()
@@ -62,6 +65,7 @@ struct NavRoot<Root: View>: View {
 
 struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
+    var refresh: Binding<UUID?> = .constant(nil)
     var restore: (() async -> Page<Item>?)? = nil
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
@@ -73,9 +77,15 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
             header()
             PagedRows(pager: pager, empty: empty, fetch: fetch, row: row)
         }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
+        .overlay(alignment: .top) {
+            if refresh.wrappedValue != nil && pager.loading { ProgressView("正在刷新").font(.caption).padding(8).background(.regularMaterial, in: Capsule()).allowsHitTesting(false) }
+        }
         .refreshable { await pager.load(first: true, fetch: fetch) }
-        .task {
-            if !pager.started {
+        .task(id: refresh.wrappedValue) {
+            if let request = refresh.wrappedValue {
+                await pager.load(first: true, fetch: fetch)
+                if !Task.isCancelled && refresh.wrappedValue == request { refresh.wrappedValue = nil }
+            } else if !pager.started {
                 await pager.load(first: true) { cursor in
                     if let saved = await restore?() { return saved }
                     return try await fetch(cursor)

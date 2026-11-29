@@ -16,7 +16,8 @@ private final class APIRedirects: NSObject, URLSessionTaskDelegate {
     init(_ cookies: HTTPCookieStorage?) { self.cookies = cookies }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let url = request.url, url.host == "m.weibo.cn", url.scheme == "https", url.port == nil || url.port == 443 else { completionHandler(nil); return }
+        guard let url = request.url, ["m.weibo.cn", "weibo.com"].contains(url.host), url.host == task.originalRequest?.url?.host,
+              url.scheme == "https", url.port == nil || url.port == 443 else { completionHandler(nil); return }
         var redirected = request
         redirected.setValue(HTTPCookie.requestHeaderFields(with: cookies?.cookies(for: url) ?? [])["Cookie"], forHTTPHeaderField: "Cookie")
         completionHandler(redirected)
@@ -65,6 +66,11 @@ actor WeiboAPI {
     private let session: URLSession
     private let cookieStore: HTTPCookieStorage?
     private static let base = URL(string: "https://m.weibo.cn")!
+    private struct StatusMedia {
+        let original: VideoMedia?, quote: VideoMedia?, expires: Date
+    }
+    private var mediaCache: [String: StatusMedia] = [:]
+    private var statusRequests: [String: Task<JSONObject, Error>] = [:]
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.timeoutIntervalForRequest = 18
@@ -78,10 +84,10 @@ actor WeiboAPI {
     }
 
     func install(_ cookies: [HTTPCookie]) {
-        for cookie in cookies where Self.isMobileCookie(cookie) && (cookie.expiresDate ?? .distantFuture) > Date() { cookieStore?.setCookie(cookie) }
+        for cookie in cookies where (Self.isMobileCookie(cookie) || ["weibo.com", ".weibo.com"].contains(cookie.domain.lowercased())) && (cookie.expiresDate ?? .distantFuture) > Date() { cookieStore?.setCookie(cookie) }
     }
 
-    func stop() { session.invalidateAndCancel() }
+    func stop() { statusRequests.values.forEach { $0.cancel() }; session.invalidateAndCancel() }
 
     static func form(_ fields: [String: String]) -> String {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -90,8 +96,9 @@ actor WeiboAPI {
         }.joined(separator: "&")
     }
 
-    private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil) async throws -> JSONObject {
-        var parts = URLComponents(url: Self.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+    private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil, desktop: Bool = false) async throws -> JSONObject {
+        let base = desktop ? URL(string: "https://weibo.com")! : Self.base
+        var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { parts.percentEncodedQuery = Self.form(query) }
         let url = parts.url!
         var request = URLRequest(url: url)
@@ -99,9 +106,11 @@ actor WeiboAPI {
             request.setValue(HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], forHTTPHeaderField: "Cookie")
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("https://m.weibo.cn/", forHTTPHeaderField: "Referer")
+        request.setValue(base.absoluteString + "/", forHTTPHeaderField: "Referer")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-        request.setValue("1", forHTTPHeaderField: "MWeibo-Pwa")
+        if desktop {
+            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        } else { request.setValue("1", forHTTPHeaderField: "MWeibo-Pwa") }
         if let body {
             request.httpMethod = "POST"; request.httpBody = body
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
@@ -117,7 +126,7 @@ actor WeiboAPI {
         if json.string("ok") == "-100" { throw ServiceError.signIn }
         if let ok = json["ok"], String(describing: ok) != "1" {
             let reason = json.string("msg").nonempty ?? json.string("message").nonempty ?? "微博拒绝了这次请求。"
-            if body == nil && (reason.contains("还没有内容") || reason.contains("暂无")) { return ["data": JSONObject()] }
+            if body == nil && (reason.contains("还没有内容") || reason.contains("暂无")) { return desktop ? ["statuses": [JSONObject]()] : ["data": JSONObject()] }
             throw ServiceError.rejected(reason)
         }
         return json
@@ -191,11 +200,36 @@ actor WeiboAPI {
         return Page(items: authors, next: authors.isEmpty ? nil : String(number + 1))
     }
 
+    private func statusData(id: String) async throws -> JSONObject {
+        if let pending = statusRequests[id] { return try await pending.value }
+        let task = Task {
+            let data = try await request("statuses/show", query: ["id": id]).object("data")
+            guard (data.string("idstr").nonempty ?? data.string("id")) == id else { throw ServiceError.invalid }
+            return data
+        }
+        statusRequests[id] = task
+        defer { statusRequests[id] = nil }
+        return try await task.value
+    }
+
+    private func rememberMedia(_ post: Post) {
+        mediaCache[post.id] = StatusMedia(original: post.body.videoMedia, quote: post.quote?.videoMedia, expires: .now.addingTimeInterval(300))
+        if mediaCache.count > 128, let oldest = mediaCache.min(by: { $0.value.expires < $1.value.expires }) { mediaCache[oldest.key] = nil }
+    }
+
+    func videoMedia(for id: String, quoted: Bool) async throws -> VideoMedia? {
+        if let cached = mediaCache[id], cached.expires > .now { return quoted ? cached.quote : cached.original }
+        let data = try await statusData(id: id)
+        guard let post = Post(data) else { throw ServiceError.invalid }
+        rememberMedia(post)
+        return quoted ? post.quote?.videoMedia : post.body.videoMedia
+    }
+
     func detail(_ post: Post) async throws -> Post {
-        var data = try await request("statuses/show", query: ["id": post.id]).object("data")
+        var data = try await statusData(id: post.id)
         if data.int("isLongText") == 1, data.object("longText").string("longTextContent").isEmpty,
            let extended = try? await request("statuses/extend", query: ["id": post.id]).object("data").string("longTextContent").nonempty { data["longTextContent"] = extended }
-        guard let fresh = Post(data) else { throw ServiceError.invalid }; return fresh
+        guard let fresh = Post(data) else { throw ServiceError.invalid }; rememberMedia(fresh); return fresh
     }
 
     func comments(_ post: Post, order: CommentOrder, cursor: String?) async throws -> Page<Reply> {
@@ -209,6 +243,15 @@ actor WeiboAPI {
         let items = data.objects("data").compactMap(Reply.init), page = Int(cursor ?? "1") ?? 1
         let next = order == .hot ? Self.hotCursor(data) : (page < data.int("max") ? String(page + 1) : nil)
         return Page(items: items, next: next != cursor ? next : nil)
+    }
+
+    func editHistory(mid: String, cursor: String?) async throws -> Page<EditVersion> {
+        let page = Int(cursor ?? "1") ?? 1
+        let json = try await request("ajax/statuses/editHistory", query: ["mid": mid, "page": String(page)], desktop: true)
+        guard let statuses = json["statuses"] as? [JSONObject] else { throw ServiceError.invalid }
+        let versions = statuses.compactMap(EditVersion.init)
+        let more = !versions.isEmpty && (json["max_page"] == nil || page < json.int("max_page"))
+        return Page(items: versions, next: more ? String(page + 1) : nil)
     }
 
     private static func hotCursor(_ json: JSONObject) -> String? {

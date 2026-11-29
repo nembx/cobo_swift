@@ -21,6 +21,7 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(page.items.map(\.id), ["9007199254740993"]); XCTAssertEqual(page.next, "9007199254740995")
         let post = try XCTUnwrap(page.items.first)
         XCTAssertEqual(post.body.text, "A\n摄影 & [笑]"); XCTAssertEqual(post.quote?.text, "原文")
+        XCTAssertEqual(post.quotedPost?.id, "2"); XCTAssertEqual(post.quotedPost?.body.text, "原文")
         XCTAssertTrue(post.body.pictures.first?.thumbnail.absoluteString.contains("/thumb/") == true)
         XCTAssertTrue(post.body.pictures.first?.original.absoluteString.contains("/large/") == true)
         XCTAssertEqual(Markup.text("&#x1f600; &lt;你好&gt;"), "😀 <你好>")
@@ -54,6 +55,30 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(restored.quote?.video, post.quote?.video); XCTAssertNil(restored.quote?.videoPoster)
     }
 
+    func testTimelineVideoKeepsRealPostersWhenTheStreamIsOnlyInDetail() throws {
+        let poster = "https://fixture.invalid/from-card.jpg", alternate = "https://fixture.invalid/from-page.jpg"
+        let page: JSONObject = ["object_type": "video", "page_pic": "https://fixture.invalid/timeline_card_small_video.png", "card_info": ["pic_url": poster], "pic_info": ["pic_big": ["url": alternate]]]
+        let media = try XCTUnwrap(PostBody(["page_info": page]).videoMedia)
+        XCTAssertNil(media.stream); XCTAssertEqual(media.posters.map(\.absoluteString), [poster, alternate])
+        XCTAssertNil(PostBody(["page_info": ["object_type": "article", "media_pic_url": poster]]).videoMedia)
+    }
+
+    func testVideoLookupSharesTheStatusResponseWithoutMixingQuotedMedia() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api = WeiboAPI(configuration: config)
+        async let first = api.videoMedia(for: "123", quoted: false)
+        async let second = api.videoMedia(for: "123", quoted: true)
+        let (original, quote) = try await (first, second)
+        let outer = try XCTUnwrap(original?.posters.first), inner = try XCTUnwrap(quote?.posters.first)
+        XCTAssertEqual(outer.lastPathComponent, "main.jpg"); XCTAssertEqual(inner.lastPathComponent, "quoted.jpg")
+        XCTAssertEqual(outer.deletingLastPathComponent(), inner.deletingLastPathComponent())
+        let cached = try await api.videoMedia(for: "123", quoted: true)
+        XCTAssertEqual(cached, quote)
+        let fresh = try await api.detail(XCTUnwrap(Post(["id": "123"])))
+        let afterOpening = try await api.videoMedia(for: "123", quoted: false)
+        XCTAssertEqual(afterOpening, fresh.body.videoMedia)
+    }
+
     func testPagingConventions() {
         let data: JSONObject = ["statuses": [["id": 6]], "max_id": "9"]
         XCTAssertEqual(FeedParser.parse(data, feed: .following, cursor: nil).next, "9")
@@ -67,6 +92,44 @@ final class NativeTests: XCTestCase {
         let body = PostBody(["text": "点 <a href='/u/42'>@名字</a>，<a href='javascript:noop()'>其他</a>。"])
         XCTAssertEqual(String(body.detailText.characters), "点 @名字，其他。")
         XCTAssertEqual(body.runs?.compactMap(\.link).map(\.absoluteString), ["https://m.weibo.cn/u/42"])
+    }
+
+    func testRichRunsKeepMentionTopicURLAndInlineEmotions() throws {
+        let html = "@用户 #城市散步# https://t.cn/Ab1。<br><a href='/u/42'>@作者</a> [点赞]<img alt='[自定义]' src='//fixture.invalid/face.png'><a href='javascript:foo'>@不可点</a>"
+        let body = PostBody(["text": html]), runs = try XCTUnwrap(body.runs)
+        XCTAssertEqual(runs.map(\.text).joined(), body.text)
+        XCTAssertEqual(runs.compactMap(\.link).map(\.host), ["m.weibo.cn", "m.weibo.cn", "t.cn", "m.weibo.cn"])
+        XCTAssertEqual(runs.filter { $0.emoji != nil }.map(\.text), ["[点赞]", "[自定义]"])
+        XCTAssertNil(runs.last?.link); XCTAssertEqual(runs.first { $0.text == "[自定义]" }?.emoji?.scheme, "https")
+    }
+
+    func testPictureFallbackPreservesLiveAttachmentOrderAndSkipsGIFVideo() throws {
+        let infos: JSONObject = ["photo": ["largest": ["url": "//fixture.invalid/a.jpg"], "type": "livephoto", "video": "//livephoto.us.sinaimg.cn/live.mov"], "gif": ["url": "//fixture.invalid/a.gif", "type": "gif", "video": "//fixture.invalid/a.mp4"]]
+        let body = PostBody(["pics": [[:]], "pic_ids": ["gif", "photo", "extra"], "pic_infos": infos])
+        XCTAssertEqual(body.pictures.map(\.original.lastPathComponent), ["a.gif", "a.jpg", "extra.jpg"])
+        XCTAssertNil(body.pictures[0].live)
+        let live = try XCTUnwrap(body.pictures[1].live)
+        XCTAssertEqual(live.host, "video.weibo.com"); XCTAssertEqual(URLComponents(url: live, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "https://livephoto.us.sinaimg.cn/live.mov")
+    }
+
+    func testLiveClipKeepsTheMovieUntilPlaybackEnds() async throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), data = Data([1, 2, 3])
+        try data.write(to: source); defer { try? FileManager.default.removeItem(at: source) }
+        var clip: LiveClip? = try await ImagePipeline.shared.liveClip(source)
+        let file = try XCTUnwrap(clip?.file)
+        XCTAssertEqual(file.pathExtension, "mov"); XCTAssertEqual(try Data(contentsOf: file), data)
+        clip = nil; XCTAssertFalse(FileManager.default.fileExists(atPath: file.path)); XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+    }
+
+    func testHistoryUsesDesktopScopeAndKeepsVersionsWithSamePostID() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api = WeiboAPI(configuration: config)
+        let mobile = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "mobile", .domain: ".weibo.cn", .path: "/"]))
+        let desktop = try XCTUnwrap(HTTPCookie(properties: [.name: "SUB", .value: "desktop", .domain: ".weibo.com", .path: "/"]))
+        await api.install([mobile, desktop])
+        let history = try await api.editHistory(mid: "456", cursor: nil)
+        XCTAssertNil(history.next); XCTAssertEqual(Set(history.items.map(\.id)).count, 2)
+        XCTAssertEqual(history.items.first?.body.pictures.first?.original.lastPathComponent, "photo.jpg"); XCTAssertEqual(history.items.last?.note, "修改可见范围")
     }
 
     @MainActor func testPagerDeduplicatesAndStopsCycles() async {
@@ -402,7 +465,14 @@ private final class StubProtocol: URLProtocol {
         let url = request.url!, protected = url.path == "/api/config"
         let response = HTTPURLResponse(url: url, statusCode: protected ? 432 : 200, httpVersion: nil, headerFields: nil)!
         let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "containerid" }?.value ?? ""
-        let json: JSONObject = ["ok": 1, "data": ["cards": [["mblog": ["id": 1, "text": term]]]]]
+        var json: JSONObject = ["ok": 1, "data": ["cards": [["mblog": ["id": 1, "text": term]]]]]
+        if url.path == "/statuses/show" {
+            let base = "https://fixture.invalid/\(UUID().uuidString)/"
+            json["data"] = ["id": "123", "page_info": ["type": "video", "page_pic": base + "main.jpg"], "retweeted_status": ["page_info": ["type": "video", "page_pic": base + "quoted.jpg"]]] as JSONObject
+        }
+        if url.path == "/ajax/statuses/editHistory", url.host == "weibo.com", url.query == "mid=456&page=1", request.value(forHTTPHeaderField: "Referer") == "https://weibo.com/", request.value(forHTTPHeaderField: "Cookie") == "SUB=desktop" {
+            json = ["ok": 1, "max_page": 1, "statuses": [["id": "456", "text": "新正文", "pic_ids": ["photo"]], ["id": "456", "history_type": 1, "text": "修改可见范围"]] as [JSONObject]]
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json)); client?.urlProtocolDidFinishLoading(self)
     }

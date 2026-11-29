@@ -51,23 +51,71 @@ enum Markup {
         return trim ? result.trimmingCharacters(in: .whitespacesAndNewlines) : result
     }
 
-    struct Run: Codable, Hashable { let text: String, link: URL? }
+    struct Run: Codable, Hashable { let text: String, link: URL?; var emoji: URL? = nil }
+
+    private static let imageTag = try! NSRegularExpression(pattern: #"(?is)<img\b[^>]*>"#)
+    private static let imageSource = try! NSRegularExpression(pattern: #"(?i)\bsrc\s*=\s*(["'])(.*?)\1"#)
+    private static let token = try! NSRegularExpression(pattern: #"https?://[^\s<>\[\]，。！？、；（）]+(?<![.,!?:;)])|#[^#\n]+#|(?<![a-z0-9_.%+-])@[\p{L}\p{M}\p{N}_·-]+|\[[^\[\]\n]{1,32}\]"#, options: .caseInsensitive)
+    private static let emotions: [String: URL] = {
+        guard let file = Bundle.main.url(forResource: "weibo_emotions", withExtension: "json"), let data = try? Data(contentsOf: file) else { return [:] }
+        return (try? JSONDecoder().decode([String: URL].self, from: data)) ?? [:]
+    }()
+
+    private static func plainRuns(_ value: String, link: URL?, detectLinks: Bool) -> [Run] {
+        let source = value as NSString
+        var runs: [Run] = [], offset = 0
+        for match in token.matches(in: value, range: NSRange(location: 0, length: source.length)) {
+            let label = source.substring(with: match.range)
+            var destination = link, emoji: URL?
+            if label.hasPrefix("[") { emoji = emotions[label] }
+            else if detectLinks {
+                if label.hasPrefix("@") { destination = URL(string: "https://m.weibo.cn/n/")?.appendingPathComponent(String(label.dropFirst())) }
+                else if label.hasPrefix("#") {
+                    var parts = URLComponents(string: "https://m.weibo.cn/search")!
+                    parts.queryItems = [URLQueryItem(name: "containerid", value: "100103type=1&q=" + label)]; destination = parts.url
+                } else { destination = label.mediaURL }
+            }
+            guard destination != nil || emoji != nil else { continue }
+            if match.range.location > offset { runs.append(Run(text: source.substring(with: NSRange(location: offset, length: match.range.location - offset)), link: link)) }
+            runs.append(Run(text: label, link: destination, emoji: emoji)); offset = NSMaxRange(match.range)
+        }
+        if offset < source.length { runs.append(Run(text: source.substring(from: offset), link: link)) }
+        return runs
+    }
+
+    private static func contentRuns(_ html: String, link: URL? = nil, detectLinks: Bool = true) -> [Run] {
+        let source = html as NSString
+        var runs: [Run] = [], offset = 0
+        func appendText(to end: Int) {
+            guard end > offset else { return }
+            let plain = text(source.substring(with: NSRange(location: offset, length: end - offset)), trim: false)
+            runs += plainRuns(plain, link: link, detectLinks: detectLinks)
+        }
+        for match in imageTag.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            appendText(to: match.range.location); offset = NSMaxRange(match.range)
+            let tag = source.substring(with: match.range), label = text(tag, trim: false)
+            guard !label.isEmpty else { continue }
+            let url = imageSource.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)).flatMap { (tag as NSString).substring(with: $0.range(at: 2)).replacingOccurrences(of: "&amp;", with: "&").mediaURL }
+            runs.append(Run(text: label, link: link, emoji: url ?? emotions[label]))
+        }
+        appendText(to: source.length)
+        return runs
+    }
 
     static func runs(_ html: String) -> [Run]? {
-        guard html.localizedCaseInsensitiveContains("<a") else { return nil }
+        guard html.contains("<") || html.contains("[") || html.contains("@") || html.contains("#") || html.contains("://") else { return nil }
         let source = html as NSString
         var runs: [Run] = [], offset = 0
         for match in anchor.matches(in: html, range: NSRange(location: 0, length: source.length)) {
             let before = source.substring(with: NSRange(location: offset, length: match.range.location - offset))
-            if !before.isEmpty { runs.append(Run(text: text(before, trim: false), link: nil)) }
+            runs += contentRuns(before)
             let href = source.substring(with: match.range(at: 2)).replacingOccurrences(of: "&amp;", with: "&")
-            let link = URL(string: href, relativeTo: URL(string: "https://m.weibo.cn/"))?.absoluteURL.absoluteString.mediaURL
-            runs.append(Run(text: text(source.substring(with: match.range(at: 3)), trim: false), link: link))
+            let link = href.nonempty.flatMap { URL(string: $0, relativeTo: URL(string: "https://m.weibo.cn/"))?.absoluteURL.absoluteString.mediaURL }
+            runs += contentRuns(source.substring(with: match.range(at: 3)), link: link, detectLinks: false)
             offset = NSMaxRange(match.range)
         }
-        guard !runs.isEmpty else { return nil }
-        if offset < source.length { runs.append(Run(text: text(source.substring(from: offset), trim: false), link: nil)) }
-        return runs
+        if offset < source.length { runs += contentRuns(source.substring(from: offset)) }
+        return runs.contains { $0.link != nil || $0.emoji != nil } ? runs : nil
     }
 }
 
@@ -104,6 +152,36 @@ struct ProfileInfo {
 struct Picture: Codable, Hashable {
     let thumbnail: URL, original: URL
     let live: URL?
+
+    private static func parse(_ item: JSONObject) -> Picture? {
+        let thumb = item.string("url").mediaURL ?? item.object("thumbnail").string("url").mediaURL ?? item.object("bmiddle").string("url").mediaURL
+        let large = item.object("large").string("url").mediaURL ?? item.object("largest").string("url").mediaURL
+        guard let preview = thumb ?? large else { return nil }
+        let type = item.string("type").lowercased()
+        var live: URL?
+        if type.isEmpty || type == "livephoto" { live = item.string("videoSrc").mediaURL ?? item.string("video").mediaURL ?? item.string("video_hd").mediaURL }
+        if let url = live, url.host?.hasSuffix(".sinaimg.cn") == true, url.pathExtension.lowercased() == "mov", url.query == nil {
+            var parts = URLComponents(string: "https://video.weibo.com/media/play")!
+            parts.queryItems = [URLQueryItem(name: "livephoto", value: url.absoluteString)]; live = parts.url
+        }
+        return Picture(thumbnail: preview, original: large ?? preview, live: live)
+    }
+
+    static func pictures(in json: JSONObject) -> [Picture] {
+        let mobile = json.objects("pics").lazy.compactMap(parse).prefix(9)
+        if !mobile.isEmpty { return Array(mobile) }
+        let infos = json.object("pic_infos"), ids = json["pic_ids"] as? [String]
+        return (ids ?? infos.keys.sorted()).lazy.compactMap { id -> Picture? in
+            if let picture = parse(infos.object(id)) { return picture }
+            guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }) else { return nil }
+            let host = URL(string: "https://wx1.sinaimg.cn/")!
+            return Picture(thumbnail: host.appendingPathComponent("orj360/" + id + ".jpg"), original: host.appendingPathComponent("large/" + id + ".jpg"), live: nil)
+        }.prefix(9).map { $0 }
+    }
+}
+
+struct VideoMedia: Hashable {
+    let stream: URL?, title: String?, posters: [URL]
 }
 
 struct PostBody: Codable, Hashable {
@@ -112,33 +190,46 @@ struct PostBody: Codable, Hashable {
     var pictures: [Picture]
     let video: URL?
     let videoPoster: URL?, videoTitle: String?
+    private let otherVideoPosters: [URL]?, isVideoPage: Bool?
+
+    var videoMedia: VideoMedia? {
+        guard video != nil || isVideoPage == true else { return nil }
+        return VideoMedia(stream: video, title: videoTitle, posters: [videoPoster].compactMap { $0 } + (otherVideoPosters ?? []))
+    }
 
     init(_ json: JSONObject) {
         author = Author(json.object("user"))
-        let html = json.object("longText").string("longTextContent").nonempty ?? json.string("longTextContent").nonempty ?? json.string("text")
+        let html = json.object("longText").string("longTextContent").nonempty ?? json.string("longTextContent").nonempty ?? json.string("text").nonempty ?? json.string("text_raw")
         text = Markup.text(html); runs = Markup.runs(html)
-        pictures = json.objects("pics").prefix(9).compactMap { item in
-            let thumb = item.string("url").mediaURL ?? item.object("thumbnail").string("url").mediaURL
-            let large = item.object("large").string("url").mediaURL ?? item.object("largest").string("url").mediaURL
-            guard let preview = thumb ?? large else { return nil }
-            return Picture(thumbnail: preview, original: large ?? preview, live: item.string("videoSrc").mediaURL ?? item.string("video").mediaURL)
-        }
+        pictures = Picture.pictures(in: json)
         let page = json.object("page_info")
-        guard !page.isEmpty else { video = nil; videoPoster = nil; videoTitle = nil; return }
+        guard !page.isEmpty else { video = nil; videoPoster = nil; videoTitle = nil; otherVideoPosters = nil; isVideoPage = nil; return }
         let media = page.object("media_info"), urls = page.object("urls")
         let streams = ["stream_url_hd", "stream_url", "mp4_720p_mp4", "mp4_hd_url", "mp4_sd_url"].map { media.string($0) }
             + media.objects("playback_list").map { $0.object("play_info").string("url") }
             + ["mp4_720p_mp4", "mp4_hd_mp4", "mp4_ld_mp4", "hevc_mp4_hd", "stream_url_hd", "stream_url"].map { urls.string($0) }
         video = streams.lazy.compactMap(\.mediaURL).first
-        if video != nil {
-            let imageInfo = media.object("pic_info")
-            let covers = [page.object("page_pic").string("url"), page.string("page_pic")]
-                + ["pic_big", "pic_middle", "pic_small"].map { imageInfo.object($0).string("url") }
-                + [page.string("pic"), page.string("thumb_pic"), media.string("poster")]
-            videoPoster = covers.lazy.compactMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).mediaURL }.first ?? pictures.first?.thumbnail
+        let declared = [page.string("type"), page.string("object_type")].contains { $0.lowercased() == "video" }
+            || page.string("object_id").hasPrefix("1034:")
+        isVideoPage = declared ? true : nil
+        if video != nil || declared {
+            func image(_ object: JSONObject, _ key: String) -> String { object.object(key).string("url").nonempty ?? object.string(key) }
+            let card = page.object("card_info")
+            var covers = [image(page, "page_pic"), image(page, "media_pic_url"), image(card, "pic_url"), image(card, "page_pic")]
+            for info in [media.object("pic_info"), page.object("pic_info")] { covers += ["pic_big", "pic_middle", "pic_small"].map { image(info, $0) } }
+            covers += [image(page, "pic"), image(page, "thumb_pic"), image(media, "poster"), image(card, "pic"), json.string("bmiddle_pic"), json.string("thumbnail_pic")]
+            if let picture = pictures.first { covers.append(picture.thumbnail.absoluteString) }
+            var posters: [URL] = []
+            for cover in covers {
+                guard let url = cover.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "&amp;", with: "&").mediaURL else { continue }
+                let path = url.path.lowercased()
+                guard !path.contains("timeline_card_small_"), !(url.host == "h5.sinaimg.cn" && path.hasPrefix("/upload/") && path.contains("_default.")), !posters.contains(url) else { continue }
+                posters.append(url)
+            }
+            videoPoster = posters.first; otherVideoPosters = posters.count > 1 ? Array(posters.dropFirst()) : nil
             let titles = ["page_title", "title", "content1"].map { page.string($0) } + [media.string("kol_title"), media.string("next_title")]
             videoTitle = titles.lazy.compactMap { Markup.text($0).trimmingCharacters(in: .whitespacesAndNewlines).nonempty }.first
-        } else { videoPoster = nil; videoTitle = nil }
+        } else { videoPoster = nil; otherVideoPosters = nil; videoTitle = nil }
     }
 
     var detailText: AttributedString {
@@ -153,24 +244,45 @@ struct Post: Codable, Identifiable, Hashable {
     let id: String, mid: String, created: WeiboTime, source: String
     var body: PostBody
     let quote: PostBody?
+    private let quoteHeader: Header?
+    let editCount: Int?
     var likes: Int, comments: Int, reposts: Int, liked: Bool
     var permalink: URL { URL(string: "https://m.weibo.cn")!.appendingPathComponent("detail").appendingPathComponent(id) }
 
+    var quotedPost: Post? {
+        guard let quoteHeader, let quote else { return nil }
+        return Post(header: quoteHeader, body: quote)
+    }
+
     init?(_ json: JSONObject) {
-        guard let identifier = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
-        id = identifier
-        mid = json.string("mid").nonempty ?? identifier
-        created = WeiboTime(json.string("created_at"))
-        source = Markup.text(json.string("source"))
-        body = PostBody(json)
-        quote = (json["retweeted_status"] as? JSONObject).map(PostBody.init)
-        likes = json.int("attitudes_count"); comments = json.int("comments_count"); reposts = json.int("reposts_count")
-        liked = json.int("attitudes_status") > 0 || json.int("liked") > 0
+        guard let header = Header(json) else { return nil }
+        let quoted = json["retweeted_status"] as? JSONObject
+        self.init(header: header, body: PostBody(json), quote: quoted.map(PostBody.init), quoteHeader: quoted.flatMap(Header.init))
+    }
+
+    private init(header: Header, body: PostBody, quote: PostBody? = nil, quoteHeader: Header? = nil) {
+        id = header.id; mid = header.mid; created = header.created; source = header.source; editCount = header.editCount
+        likes = header.likes; liked = header.liked; comments = header.comments; reposts = header.reposts
+        self.body = body; self.quote = quote; self.quoteHeader = quoteHeader
+    }
+
+    private struct Header: Codable, Hashable {
+        let id: String, mid: String, created: WeiboTime, source: String, editCount: Int?
+        let likes: Int, comments: Int, reposts: Int, liked: Bool
+
+        init?(_ json: JSONObject) {
+            guard let identifier = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
+            id = identifier; mid = json.string("mid").nonempty ?? identifier
+            created = WeiboTime(json.string("created_at")); source = Markup.text(json.string("source")); editCount = Int(json.string("edit_count"))
+            likes = json.int("attitudes_count"); comments = json.int("comments_count"); reposts = json.int("reposts_count")
+            liked = json.int("attitudes_status") > 0 || json.int("liked") > 0
+        }
     }
 }
 
 struct Reply: Identifiable, Hashable {
     let id: String, author: Author, text: String, date: WeiboTime
+    let runs: [Markup.Run]?
     let preview: [Reply], replyCount: Int
     var liked: Bool, likes: Int
 
@@ -180,7 +292,8 @@ struct Reply: Identifiable, Hashable {
 
     private init?(_ json: JSONObject, includePreview: Bool) {
         guard let identifier = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
-        id = identifier; author = Author(json.object("user")); text = Markup.text(json.string("text")); date = WeiboTime(json.string("created_at"))
+        let html = json.string("text")
+        id = identifier; author = Author(json.object("user")); text = Markup.text(html); runs = Markup.runs(html); date = WeiboTime(json.string("created_at"))
         preview = includePreview ? json.objects("comments").compactMap { Reply($0, includePreview: false) } : []
         replyCount = max(json.int("total_number"), preview.count)
         liked = json.int("liked") > 0 || json.int("like_state") > 0 || json.int("attitudes_status") > 0
@@ -190,6 +303,17 @@ struct Reply: Identifiable, Hashable {
 
 struct Page<Item> {
     let items: [Item], next: String?
+}
+
+struct EditVersion: Hashable, Identifiable {
+    let date: WeiboTime, body: PostBody, note: String?
+    var id: Self { self }
+
+    init?(_ json: JSONObject) {
+        date = WeiboTime(json.string("created_at")); body = PostBody(json)
+        note = json["history_type"] == nil ? nil : body.text.nonempty
+        guard !body.text.isEmpty || !body.pictures.isEmpty else { return nil }
+    }
 }
 
 enum Feed: Hashable {

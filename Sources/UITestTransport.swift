@@ -3,6 +3,8 @@ import Foundation
 import WebKit
 
 final class UITestTransport: URLProtocol {
+    private static let lock = NSLock()
+    private static var served: Set<String> = []
     private static let responses: [String: Data]? = {
         guard let bytes = ProcessInfo.processInfo.environment["COBO_UI_RESPONSES"]?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode([String: Data].self, from: bytes)
@@ -22,7 +24,12 @@ final class UITestTransport: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        guard let url = request.url, let data = Self.responses?[url.path] else { client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable)); return }
+        guard let url = request.url else { return }
+        let data: Data? = Self.lock.withLock {
+            if let next = Self.responses?[url.path + "#refresh"], !Self.served.insert(url.path).inserted { return next }
+            return Self.responses?[url.path]
+        }
+        guard let data else { client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable)); return }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data); client?.urlProtocolDidFinishLoading(self)
     }

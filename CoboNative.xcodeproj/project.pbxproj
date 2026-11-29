@@ -11,6 +11,7 @@
 		1B813F82C760F25A19346516 /* WeiboAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3340DDDD39A86DC70126B5A /* WeiboAPI.swift */; };
 		1BE751F71E6ECFF73C30130D /* ProfileInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2754C897224FB08A3BD63331 /* ProfileInfoTests.swift */; };
 		2798665CB5BED980ECACEFD6 /* CoboApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6876A8316FA15656D3F0A89 /* CoboApp.swift */; };
+		28DB1C0DB2069101494BAB28 /* WeiboText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 179FE8E39A6CB3CFDBA5ECC0 /* WeiboText.swift */; };
 		2ADAF61FB8B09C7A1D22D942 /* ReadingAndThreads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AA72460D3449AB007B1974D /* ReadingAndThreads.swift */; };
 		2E79D345EDB7593060F8861F /* AccountScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EAC2B4955D1D9F6742B096 /* AccountScreens.swift */; };
 		38B318E43177F6C754EFC73F /* NativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D402E55CB44114E6ADEAA5B /* NativeTests.swift */; };
@@ -19,6 +20,7 @@
 		5057915AEC7CCE0088109477 /* CoboDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18688501D9B76D1C90D4DCA /* CoboDesign.swift */; };
 		512E88CF42FF1C1DF37BBE4B /* PeopleScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C16C3D60C23325A7FE0FD5 /* PeopleScreens.swift */; };
 		5DC29F9838689C3E56981CB8 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DD20DE0A800307FF794F32C /* Models.swift */; };
+		610C6CA8450852970FE8CD8A /* weibo_emotions.json in Resources */ = {isa = PBXBuildFile; fileRef = CACFA0B8F22A87DE683BBC82 /* weibo_emotions.json */; };
 		6B7EA47740D8413B7702C354 /* DetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBD9691E34211C718BFA7A20 /* DetailScreen.swift */; };
 		822B6D3478F466FEF6EF1770 /* FloatingDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36C9C23E598846DB33BB6F0A /* FloatingDock.swift */; };
 		A22438BD8E5EDAD0B4E08F35 /* FeedScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 105CD28D80D26C2A763D2829 /* FeedScreens.swift */; };
@@ -54,6 +56,7 @@
 		0BA5212125DF47516C3DC42A /* OriginalImageExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OriginalImageExportTests.swift; sourceTree = "<group>"; };
 		0D402E55CB44114E6ADEAA5B /* NativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTests.swift; sourceTree = "<group>"; };
 		105CD28D80D26C2A763D2829 /* FeedScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedScreens.swift; sourceTree = "<group>"; };
+		179FE8E39A6CB3CFDBA5ECC0 /* WeiboText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeiboText.swift; sourceTree = "<group>"; };
 		240266C367C74334921294D4 /* State.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = State.swift; sourceTree = "<group>"; };
 		2754C897224FB08A3BD63331 /* ProfileInfoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileInfoTests.swift; sourceTree = "<group>"; };
 		36C9C23E598846DB33BB6F0A /* FloatingDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingDock.swift; sourceTree = "<group>"; };
@@ -70,6 +73,7 @@
 		B9A962FA7F1F825B7700037F /* FeedUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedUITests.swift; sourceTree = "<group>"; };
 		C7774DF29803A6484B88C605 /* cobo_swift.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = cobo_swift.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C9C4DF88AC9694001CA6C0AB /* WeiboTimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeiboTimeTests.swift; sourceTree = "<group>"; };
+		CACFA0B8F22A87DE683BBC82 /* weibo_emotions.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = weibo_emotions.json; sourceTree = "<group>"; };
 		D3340DDDD39A86DC70126B5A /* WeiboAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeiboAPI.swift; sourceTree = "<group>"; };
 		D6876A8316FA15656D3F0A89 /* CoboApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoboApp.swift; sourceTree = "<group>"; };
 		DA8CB5120C934C82368B9ED8 /* WeiboTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeiboTime.swift; sourceTree = "<group>"; };
@@ -107,6 +111,7 @@
 			children = (
 				EE07B86A68DDCB706DD2AF3E /* Assets.xcassets */,
 				5B6D11AEEB86213942B29A27 /* favicon.png */,
+				CACFA0B8F22A87DE683BBC82 /* weibo_emotions.json */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -149,6 +154,7 @@
 				240266C367C74334921294D4 /* State.swift */,
 				59E9D6E103682B44F632C810 /* UITestTransport.swift */,
 				D3340DDDD39A86DC70126B5A /* WeiboAPI.swift */,
+				179FE8E39A6CB3CFDBA5ECC0 /* WeiboText.swift */,
 				DA8CB5120C934C82368B9ED8 /* WeiboTime.swift */,
 			);
 			path = Sources;
@@ -253,6 +259,7 @@
 			files = (
 				CC32829423F54E698248DD01 /* Assets.xcassets in Resources */,
 				FEC01E669656D02B519299CE /* favicon.png in Resources */,
+				610C6CA8450852970FE8CD8A /* weibo_emotions.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -298,6 +305,7 @@
 				0D5201703C265FECFCD9845D /* State.swift in Sources */,
 				D0B543A7610A28F4BE519055 /* UITestTransport.swift in Sources */,
 				1B813F82C760F25A19346516 /* WeiboAPI.swift in Sources */,
+				28DB1C0DB2069101494BAB28 /* WeiboText.swift in Sources */,
 				E4E0758BB21BCD0E88DC4AE7 /* WeiboTime.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -390,7 +398,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -471,7 +479,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

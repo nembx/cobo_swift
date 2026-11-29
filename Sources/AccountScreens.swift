@@ -5,6 +5,7 @@ import OSLog
 struct AccountScreen: View {
     @Environment(Client.self) private var client
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("app.textSize") private var textSize = AppTextSize.system
     @State private var confirmLogout = false
     @State private var compose = false
 
@@ -36,6 +37,7 @@ struct AccountScreen: View {
             }
             Section("偏好设置") {
                 Picker(selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") } label: { hubRow("外观", "circle.lefthalf.filled", .purple) }
+                Picker(selection: $textSize) { ForEach(AppTextSize.allCases, id: \.self) { Text($0.label).tag($0) } } label: { hubRow("应用字号", "textformat.size", .teal) }
                 NavigationLink { DockSettings() } label: { hubRow("自定义底栏", "slider.horizontal.3", .blue) }
             }
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,

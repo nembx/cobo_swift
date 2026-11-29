@@ -16,15 +16,28 @@ struct DetailScreen: View {
     @State private var comments = Pager<Reply>()
     @State private var reposts = Pager<Post>()
     @State private var busy = false
-    private var post: Post { client.changedPosts[initial.id] ?? fresh ?? initial }
+    private var post: Post {
+        var value = fresh ?? initial
+        if let changed = client.changedPosts[initial.id] {
+            value.likes = changed.likes; value.liked = changed.liked; value.comments = changed.comments; value.reposts = changed.reposts
+        }
+        return value
+    }
 
     var body: some View {
         List {
             VStack(alignment: .leading, spacing: 12) {
                 AuthorLine(author: post.body.author, timestamp: post.created, subtitle: post.source)
-                Text(post.body.detailText).textSelection(.enabled)
-                PostMedia(bodyContent: post.body)
-                if let quote = post.quote { QuoteBlock(quote: quote, limit: nil) }
+                WeiboText(text: post.body.text, runs: post.body.runs).textSelection(.enabled)
+                PostMedia(bodyContent: post.body, postID: post.id)
+                if let quote = post.quote {
+                    QuoteBlock(quote: quote, limit: nil, postID: post.id, open: post.quotedPost.map { original in { navigate(.post(original)) } })
+                }
+                if let count = post.editCount ?? initial.editCount, count > 0 {
+                    NavigationLink(value: Route.editHistory(post.mid)) {
+                        Label("已编辑 \(count) 次 · 查看编辑历史", systemImage: "clock.arrow.circlepath").font(.footnote)
+                    }.buttonStyle(.borderless).accessibilityIdentifier("edit-history")
+                }
                 if let notice {
                     Text(notice).font(.footnote).foregroundStyle(.secondary)
                     Button("重新加载正文") { Task { await load() } }.buttonStyle(.borderless)
@@ -33,16 +46,12 @@ struct DetailScreen: View {
             activityHeader
             if activity == .comments {
                 PagedRows(pager: comments, empty: "还没有评论", fetch: fetchComments) { reply in
-                    CommentLine(comment: reply) {
-                        let count = max(reply.replyCount, client.threadCounts[reply.id] ?? 0)
-                        Button(count > 0 ? "查看 \(count) 条回复" : "回复评论") { navigate(.thread(post, reply)) }
-                            .foregroundStyle(.secondary).accessibilityIdentifier("open-thread-" + reply.id)
-                    }
+                    CommentLine(comment: reply, postAuthorID: post.body.author.id, openThread: { navigate(.thread(post, reply)) }) { write(.reply(post, reply)) }
                 }
             } else {
                 PagedRows(pager: reposts, empty: "还没有转发", fetch: fetchReposts) { PostRow(original: $0) }
             }
-        }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
+        }.listStyle(.plain).scrollContentBackground(.hidden).background(activity == .comments ? CoboDesign.surface : CoboDesign.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .refreshable { await loadActivity() }
         .task(id: activity == .comments ? ObjectIdentifier(comments) : ObjectIdentifier(reposts)) {
@@ -62,7 +71,8 @@ struct DetailScreen: View {
                 var updated = post
                 if case .comment = item.action { updated.comments += 1; order = .time; comments = Pager(); activity = .comments }
                 if case .repost = item.action { updated.reposts += 1; reposts = Pager(); activity = .reposts }
-                client.changedPosts[updated.id] = updated
+                if case .reply(_, let root) = item.action { client.replied(to: root, post: post) }
+                else { client.changedPosts[updated.id] = updated }
             })
         }
     }
@@ -82,10 +92,10 @@ struct DetailScreen: View {
                     Picker("评论排序", selection: Binding(get: { order }, set: { if order != $0 { order = $0; comments = Pager() } })) {
                         ForEach(CommentOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                } label: { Label(order.rawValue, systemImage: "arrow.up.arrow.down").font(.subheadline) }
+                } label: { HStack(spacing: 4) { Text(order.rawValue); Image(systemName: "chevron.down").font(.caption2) }.font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44) }
                 .accessibilityLabel("评论排序").accessibilityValue(order.rawValue)
             }
-        }.buttonStyle(.plain).listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }.buttonStyle(.plain).listRowBackground(CoboDesign.surface).listRowSeparator(.visible, edges: .bottom)
     }
 
     private var actionBar: some View {
@@ -103,7 +113,7 @@ struct DetailScreen: View {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.body.weight(.medium))
                 if let count { ViewThatFits { Text(count, format: .number.notation(.compactName)).font(.footnote.monospacedDigit()).fixedSize(); EmptyView() } }
-            }.foregroundStyle(active ? Color.accentColor : .primary).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+            }.foregroundStyle(active ? Color.pink : .primary).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(count.map(String.init) ?? "")
     }
 
@@ -135,6 +145,26 @@ struct DetailScreen: View {
                 client.changedPosts[updated.id] = updated
             } catch { notice = error.localizedDescription }
         }
+    }
+}
+
+struct EditHistoryScreen: View {
+    let mid: String
+    @Environment(Client.self) private var client
+
+    var body: some View {
+        PagedList(empty: "没有编辑记录", fetch: { try await client.api.editHistory(mid: mid, cursor: $0) }) {
+            Text("最新版本在前").font(.footnote).foregroundStyle(.secondary)
+        } row: { version in
+            VStack(alignment: .leading, spacing: 8) {
+                TimestampText(timestamp: version.date).font(.caption).foregroundStyle(.secondary)
+                if let note = version.note { Text(note).foregroundStyle(.secondary) }
+                else {
+                    WeiboText(text: version.body.text, runs: version.body.runs).textSelection(.enabled)
+                    PhotoTiles(pictures: version.body.pictures)
+                }
+            }.coboReadingCard()
+        }.navigationTitle("编辑历史").navigationBarTitleDisplayMode(.inline)
     }
 }
 

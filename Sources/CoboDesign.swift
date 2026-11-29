@@ -1,5 +1,18 @@
 import SwiftUI
 
+enum AppTextSize: String, CaseIterable {
+    case system, small, standard, large, extraLarge
+
+    var label: String {
+        switch self { case .system: "跟随系统"; case .small: "小"; case .standard: "标准"; case .large: "大"; case .extraLarge: "特大" }
+    }
+
+    func resolve(system: DynamicTypeSize) -> DynamicTypeSize {
+        guard !system.isAccessibilitySize else { return system }
+        switch self { case .system: return system; case .small: return .medium; case .standard: return .large; case .large: return .xLarge; case .extraLarge: return .xxxLarge }
+    }
+}
+
 enum CoboDesign {
     static let canvas = Color(uiColor: .systemGroupedBackground)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)

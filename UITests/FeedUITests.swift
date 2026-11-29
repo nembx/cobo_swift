@@ -2,20 +2,25 @@ import XCTest
 import UIKit
 
 final class FeedUITests: XCTestCase {
-    private enum VideoFixture { case original, quotedWithPhoto }
-    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil) -> XCUIApplication {
+    private enum VideoFixture { case original, quotedWithPhoto, detailOnlyPoster, brokenPoster }
+    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false) -> XCUIApplication {
         let picture = ["url": "https://fixture.invalid/photo.png"]
         let user = ["id": "2", "screen_name": "测试作者"]
         let now = Int(Date.now.timeIntervalSince1970)
         let cards: [[String: Any]] = (0..<48).map { index in
             var post: [String: Any] = ["id": String(1000 + index), "user": user, "text": "滚动测试 \(index)" + String(repeating: "<br>图文测试。", count: index % 4), "comments_count": 1, "reposts_count": 1]
             post["created_at"] = now - 22500 - index * 3600
+            if rich && index == 0 { post["text"] = "<a href='/u/2'>@测试作者</a><br>#城市散步# <img alt='[笑]' src='https://fixture.invalid/photo.png'><br>进入正文" }
             if index.isMultiple(of: 2) { post["pics"] = Array(repeating: picture, count: [1, 4, 9][(index / 2) % 3]) }
+            if livePhoto && index == 0 { post["pics"] = [["url": "https://fixture.invalid/photo.png", "type": "livephoto", "videoSrc": "https://fixture.invalid/clip.mov"]] }
             if index % 3 == 1 { post["retweeted_status"] = ["user": user, "text": "引用内容"] }
             if let video, index == 0 {
                 let page: [String: Any] = ["page_title": "城市散步", "page_pic": ["url": "https://fixture.invalid/poster.png"], "media_info": ["stream_url_hd": "https://fixture.invalid/clip.mp4"]]
                 switch video {
-                case .original: post.removeValue(forKey: "pics"); post["page_info"] = page
+                case .original, .detailOnlyPoster:
+                    post.removeValue(forKey: "pics"); post["page_info"] = video == .detailOnlyPoster ? page.filter { $0.key != "page_pic" } : page
+                case .brokenPoster:
+                    post.removeValue(forKey: "pics"); post["page_info"] = page.merging(["page_pic": "https://fixture.invalid/broken.png"]) { _, new in new }
                 case .quotedWithPhoto: post["retweeted_status"] = ["user": user, "text": "原文视频", "page_info": page] as [String: Any]
                 }
             }
@@ -24,10 +29,18 @@ final class FeedUITests: XCTestCase {
         let root: [String: Any] = ["id": "1", "user": user, "text": "评论正文", "total_number": 1, "created_at": now - 11700]
         let child: [String: Any] = ["id": "11", "user": user, "text": "回复正文", "created_at": now - 8100]
         let profile = ["id": "2", "screen_name": "测试作者", "description": "沿途的风景", "follow_count": "28", "followers_count": "36", "cover_image_phone": "https://fixture.invalid/photo.png"]
-        let routes: [String: Any] = ["/api/container/getIndex": ["ok": 1, "data": ["cards": cards, "userInfo": profile]], "/statuses/show": ["ok": 1, "data": cards[0]["mblog"]!], "/comments/hotflow": ["ok": 1, "data": ["data": [root]]], "/api/comments/show": ["ok": 1, "data": ["data": [["id": "3", "user": user, "text": "最新评论"]]]], "/comments/hotFlowChild": ["ok": 1, "data": [child]], "/api/statuses/repostTimeline": ["ok": 1, "data": ["data": [cards[1]["mblog"]!], "max": 1]]]
+        var detail = cards[0]["mblog"] as! [String: Any]
+        detail["edit_count"] = 1
+        if video == .detailOnlyPoster || video == .brokenPoster {
+            var page = detail["page_info"] as! [String: Any]; page["page_pic"] = "https://fixture.invalid/poster.png"; detail["page_info"] = page
+        }
+        let routes: [String: Any] = ["/api/container/getIndex": ["ok": 1, "data": ["cards": cards, "userInfo": profile]], "/statuses/show": ["ok": 1, "data": detail], "/comments/hotflow": ["ok": 1, "data": ["data": [root]]], "/api/comments/show": ["ok": 1, "data": ["data": [["id": "3", "user": user, "text": "最新评论"]]]], "/comments/hotFlowChild": ["ok": 1, "data": [child]], "/api/statuses/repostTimeline": ["ok": 1, "data": ["data": [cards[1]["mblog"]!], "max": 1]]]
         var responses = routes.mapValues { try! JSONSerialization.data(withJSONObject: $0) }
+        responses["/ajax/statuses/editHistory"] = Data(#"{"ok":1,"max_page":1,"statuses":[{"text":"修订后的正文"},{"history_type":1,"text":"修改了可见范围"}]}"#.utf8)
         responses["/photo.png"] = UIImage(systemName: "photo.fill")!.pngData()!
+        if livePhoto { responses["/clip.mov"] = Data("unavailable".utf8) }
         if video != nil {
+            responses["/broken.png"] = Data("image unavailable".utf8)
             let size = CGSize(width: 160, height: 90)
             responses["/poster.png"] = UIGraphicsImageRenderer(size: size).pngData { context in
                 UIColor(red: 0.12, green: 0.76, blue: 0.65, alpha: 1).setFill(); context.fill(CGRect(origin: .zero, size: size))
@@ -35,8 +48,33 @@ final class FeedUITests: XCTestCase {
         }
         let app = XCUIApplication(); app.launchEnvironment["COBO_UI_RESPONSES"] = String(decoding: try! JSONEncoder().encode(responses), as: UTF8.self)
         app.launchArguments = probe ? ["-measure-scroll"] : []; app.launch()
-        XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["open-post-1000"].firstMatch.waitForExistence(timeout: 8))
         return app
+    }
+
+    @MainActor func testUnavailableLiveClipOffersRetryAndKeepsGallery() {
+        let app = fixtureApp(livePhoto: true); app.buttons["查看第 1 张图片"].firstMatch.tap()
+        app.buttons["播放实况"].tap()
+        XCTAssertTrue(app.buttons["重试"].waitForExistence(timeout: 6)); app.navigationBars["实况图"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["1 / 1"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testRichCardSeparatesMentionTopicAndBodyTaps() {
+        let app = fixtureApp(rich: true), body = app.descendants(matching: .any)["open-post-1000"].firstMatch
+        func tapLine(_ position: CGFloat) { body.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: position)).tap() }
+        tapLine(0.16); XCTAssertTrue(app.staticTexts["UID · 2"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        tapLine(0.50); XCTAssertTrue(app.navigationBars["#城市散步#"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        tapLine(0.84); XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testEditedDetailOpensHistory() {
+        let app = fixtureApp(); app.buttons["open-post-1000"].tap()
+        let history = app.buttons["edit-history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5)); history.tap()
+        XCTAssertTrue(app.navigationBars["编辑历史"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["修订后的正文"].exists); XCTAssertTrue(app.staticTexts["修改了可见范围"].exists)
     }
 
     @MainActor func testPublicLoginMethodSwitchWithoutSendingSMS() throws {
@@ -82,12 +120,24 @@ final class FeedUITests: XCTestCase {
     }
 
     @MainActor func testVideoPosterRendersInFeedAndDetailWithoutPlayback() {
-        let app = fixtureApp(video: .original)
+        checkVideoPosters(.original)
+    }
+
+    @MainActor func testFeedDisplaysPosterOnlyAvailableFromDetail() {
+        checkVideoPosters(.detailOnlyPoster)
+    }
+
+    @MainActor func testFeedRecoversFromUnreadablePoster() {
+        checkVideoPosters(.brokenPoster)
+    }
+
+    @MainActor private func checkVideoPosters(_ fixture: VideoFixture) {
+        let app = fixtureApp(video: fixture)
         func checkPreview() {
             let preview = app.buttons["播放视频"].firstMatch
             XCTAssertTrue(preview.waitForExistence(timeout: 5)); XCTAssertEqual(preview.value as? String, "城市散步")
             let posterVisible = NSPredicate { _, _ in
-                guard let image = preview.screenshot().image.cgImage,
+                guard preview.isHittable, preview.frame.width > 100, preview.frame.height > 60, let image = preview.screenshot().image.cgImage,
                       let bitmap = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
                       let pixel = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return false }
                 bitmap.interpolationQuality = .high; bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -96,7 +146,8 @@ final class FeedUITests: XCTestCase {
             let loaded = XCTNSPredicateExpectation(predicate: posterVisible, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 8), .completed, "播放按钮没有渲染样本封面")
         }
-        checkPreview(); app.buttons["open-post-1000"].tap(); checkPreview()
+        checkPreview(); app.buttons["open-post-1000"].tap()
+        XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5)); checkPreview()
     }
 
     @MainActor func testQuotedVideoIsNotReplacedByTheRepostingUsersPhoto() {
@@ -133,13 +184,12 @@ final class FeedUITests: XCTestCase {
 
     @MainActor func testThreadAndReadingQueueFromDetail() {
         let app = fixtureApp()
-        func hasTime(_ text: String) -> Bool { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5) }
-        XCTAssertTrue(hasTime("6小时前"))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "6小时前")).firstMatch.waitForExistence(timeout: 5))
         app.buttons["open-post-1000"].tap(); app.buttons["detail-more"].tap(); app.buttons["加入稍后再看"].tap()
-        XCTAssertTrue(hasTime("3小时前"))
+        XCTAssertTrue(app.staticTexts["3小时前"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["reply-1"].isHittable)
         app.buttons["open-thread-1"].tap()
         XCTAssertTrue(app.staticTexts["回复正文"].waitForExistence(timeout: 4))
-        XCTAssertTrue(hasTime("2小时前"))
+        XCTAssertTrue(app.staticTexts["2小时前"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["reply-11"].isHittable)
         app.buttons["dock-profile"].tap()
         XCTAssertFalse(app.buttons["体验离线示例"].exists)
         app.buttons["account-read-later"].tap()

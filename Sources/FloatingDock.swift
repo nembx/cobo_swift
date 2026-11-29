@@ -47,15 +47,17 @@ struct CoboTabShell: View {
     @State private var messagesPath: [Route] = []
     @State private var profilePath: [Route] = []
     @State private var compose = false
+    @State private var lastFeedTap: ContinuousClock.Instant?
+    @State private var feedRefresh: UUID?
 
     var body: some View {
         TabView(selection: $selection) {
-            NavRoot(path: $feedPath) { HomeScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
+            NavRoot(path: $feedPath) { HomeScreen(refresh: $feedRefresh) }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
             NavRoot(path: $messagesPath) { InboxScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.messages)
             NavRoot(path: $profilePath) { AccountScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.profile)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !showingDetail { FloatingDock(selection: selection, choose: choose, shortcutAction: run) }
+            if !showingDetail { FloatingDock(selection: selection, choose: choose, refresh: refreshFeed, shortcutAction: run) }
         }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
     }
@@ -66,12 +68,22 @@ struct CoboTabShell: View {
     }
 
     private func choose(_ item: DockItem) {
+        if item == .feed {
+            let now = ContinuousClock.now
+            if let lastFeedTap, lastFeedTap.duration(to: now) <= .milliseconds(350) { refreshFeed(); return }
+            lastFeedTap = now
+        } else { lastFeedTap = nil }
         if item == .publish {
             if client.signedIn { compose = true } else { client.loginSheet = true }
         } else { selection = item }
     }
 
+    private func refreshFeed() {
+        lastFeedTap = nil; feedPath.removeAll(); selection = .feed; feedRefresh = UUID()
+    }
+
     private func run(_ action: DockShortcut) {
+        lastFeedTap = nil
         switch action {
         case .discover: feedPath = [.discover]; selection = .feed
         case .saved: profilePath = [.saved]; selection = .profile
@@ -80,7 +92,7 @@ struct CoboTabShell: View {
 }
 
 private struct FloatingDock: View {
-    let selection: DockItem, choose: (DockItem) -> Void, shortcutAction: (DockShortcut) -> Void
+    let selection: DockItem, choose: (DockItem) -> Void, refresh: () -> Void, shortcutAction: (DockShortcut) -> Void
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,18 +115,20 @@ private struct FloatingDock: View {
                         VStack(spacing: 2) {
                             Image(systemName: item.icon).symbolVariant(selection == item ? .fill : .none).font(.system(size: 20, weight: .medium))
                             if !typeSize.isAccessibilitySize { Text(item.title).font(.caption2.weight(.semibold)).lineLimit(1) }
-                        }.foregroundStyle(selection == item ? Color.accentColor : .primary)
+                        }.foregroundStyle(selection == item ? Color.primary : .secondary)
                             .frame(maxWidth: .infinity).frame(height: 48)
-                            .background { if selection == item { Capsule().fill(Color.accentColor.opacity(0.14)).matchedGeometryEffect(id: "selection", in: highlight) } }
+                            .background { if selection == item { Capsule().fill(.primary.opacity(0.12)).matchedGeometryEffect(id: "selection", in: highlight) } }
                             .contentShape(Capsule())
                     }.buttonStyle(.plain).accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
                         .accessibilityAddTraits(selection == item ? .isSelected : [])
+                        .accessibilityActions { if item == .feed { Button("刷新时间线", action: refresh) } }
                 }
             }.padding(4).coboGlass(in: Capsule())
             if let item = items.last {
                 Button { choose(item) } label: { circleIcon(item.icon, selected: item == selection) }
                     .buttonStyle(.plain).accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
                     .accessibilityAddTraits(selection == item ? .isSelected : [])
+                    .accessibilityActions { if item == .feed { Button("刷新时间线", action: refresh) } }
             }
         }.frame(maxWidth: 396).padding(.horizontal, 12).padding(.vertical, 4)
             .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selection)
@@ -123,7 +137,8 @@ private struct FloatingDock: View {
 
     private func circleIcon(_ name: String, selected: Bool = false) -> some View {
         Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: 22, weight: .medium))
-            .foregroundStyle(selected ? Color.accentColor : .primary).frame(width: 56, height: 56)
+            .foregroundStyle(.primary).frame(width: 56, height: 56)
+            .background(.primary.opacity(selected ? 0.12 : 0), in: Circle())
             .coboGlass(in: Circle()).contentShape(Circle())
     }
 }

@@ -29,17 +29,21 @@ actor ImagePipeline {
             return try decode(CGImageSourceCreateWithData(fixture as CFData, nil), pixels: pixels, key: key)
         }
         #endif
-        return try await withImageFile(at: url) { local in
+        return try await withMediaFile(at: url) { local in
             if let cached = cache.object(forKey: key) { return cached }
             return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key)
         }
     }
 
     func originalForExport(_ url: URL, number: Int) async throws -> OriginalImageExport {
-        try await withImageFile(at: url) { try OriginalImageExport(copying: $0, number: number) }
+        try await withMediaFile(at: url) { try OriginalImageExport(copying: $0, number: number) }
     }
 
-    private func withImageFile<Result>(at url: URL, read: (URL) throws -> Result) async throws -> Result {
+    func liveClip(_ url: URL) async throws -> LiveClip {
+        try await withMediaFile(at: url, referer: "https://weibo.com/") { try LiveClip(copying: $0) }
+    }
+
+    private func withMediaFile<Result>(at url: URL, referer: String = "https://m.weibo.cn/", read: (URL) throws -> Result) async throws -> Result {
         try Task.checkCancellation()
         if url.isFileURL { return try read(url) }
         #if DEBUG && targetEnvironment(simulator)
@@ -49,7 +53,7 @@ actor ImagePipeline {
             try fixture.write(to: file); return try read(file)
         }
         #endif
-        var request = URLRequest(url: url); request.setValue("https://m.weibo.cn/", forHTTPHeaderField: "Referer")
+        var request = URLRequest(url: url); request.setValue(referer, forHTTPHeaderField: "Referer")
         let (file, response) = try await session.download(for: request)
         defer { try? FileManager.default.removeItem(at: file) }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw ServiceError.invalid }
@@ -99,7 +103,6 @@ struct MediaGallery: View {
     @State var selection: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var scale
-    @State private var live: URL?
     @State private var saving: Int?
     @State private var export: OriginalImageExport?
     @State private var saveError: String?
@@ -120,10 +123,12 @@ struct MediaGallery: View {
                     if saving != nil { ProgressView().accessibilityLabel("正在准备原图") }
                     else { Button("保存原图到文件", systemImage: "square.and.arrow.down") { saving = selection } }
                 }
-                if let url = pictures[selection].live { ToolbarItem { Button("播放实况", systemImage: "livephoto") { live = url }.disabled(saving != nil) } }
+                if let url = pictures[selection].live {
+                    ToolbarItem { NavigationLink { MovieContent(url: url, isLivePhoto: true) } label: { Label("播放实况", systemImage: "livephoto") }.disabled(saving != nil) }
+                }
                 if !pictures[selection].original.isFileURL { ToolbarItem { ShareLink(item: pictures[selection].original).disabled(saving != nil) } }
             }
-        }.preferredColorScheme(.dark).sheet(isPresented: Binding(get: { live != nil }, set: { if !$0 { live = nil } })) { if let live { MovieScreen(url: live) } }
+        }.preferredColorScheme(.dark)
         .sheet(item: $export) { item in ImageExportPicker(item: item) { export = nil } }
         .alert("无法保存原图", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) { Button("好") {} } message: { Text(saveError ?? "") }
         .onChange(of: selection) { _, _ in saving = nil }
@@ -169,14 +174,42 @@ private struct ZoomPhoto: View {
     }
 }
 
+final class LiveClip: Sendable {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
+    init(copying source: URL) throws { try FileManager.default.copyItem(at: source, to: file) }
+    deinit { try? FileManager.default.removeItem(at: file) }
+}
+
 struct MovieScreen: View {
     let url: URL
+    var body: some View { NavigationStack { MovieContent(url: url) } }
+}
+
+private struct MovieContent: View {
+    let url: URL
+    var isLivePhoto = false
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+    @State private var clip: LiveClip?
+    @State private var failure: String?
+    @State private var attempt = 0
     var body: some View {
-        NavigationStack {
-            VideoPlayer(player: player).navigationTitle("视频").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-        }.onAppear { player = AVPlayer(url: url); player?.play() }.onDisappear { player?.pause(); player = nil }
+        Group {
+            if let player { VideoPlayer(player: player) }
+            else if let failure { ContentUnavailableView { Label("无法播放", systemImage: "play.slash") } description: { Text(failure) } actions: { Button("重试") { attempt += 1 } } }
+            else { ProgressView("正在准备播放…") }
+        }.navigationTitle(isLivePhoto ? "实况图" : "视频").navigationBarTitleDisplayMode(.inline)
+        .toolbar { if !isLivePhoto { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } } }
+        .task(id: attempt) {
+            failure = nil
+            do {
+                if isLivePhoto {
+                    let local = try await ImagePipeline.shared.liveClip(url), asset = AVURLAsset(url: local.file)
+                    guard try await asset.load(.isPlayable) else { throw ServiceError.rejected("微博未返回可播放的实况视频。") }
+                    try Task.checkCancellation(); clip = local; player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                } else { player = AVPlayer(url: url) }
+                player?.play()
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        }.onDisappear { player?.pause(); player = nil; clip = nil }
     }
 }
