@@ -20,6 +20,7 @@ enum CoboDesign {
 
 private struct FloatingSurface<Outline: InsettableShape>: ViewModifier {
     let outline: Outline
+    let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -28,7 +29,7 @@ private struct FloatingSurface<Outline: InsettableShape>: ViewModifier {
         } else {
             #if compiler(>=6.2)
             if #available(iOS 26, *) {
-                content.glassEffect(.regular, in: outline)
+                content.glassEffect(.regular.interactive(interactive), in: outline)
             } else {
                 legacy(content)
             }
@@ -44,7 +45,7 @@ private struct FloatingSurface<Outline: InsettableShape>: ViewModifier {
 }
 
 extension View {
-    func coboGlass(in outline: some InsettableShape) -> some View { modifier(FloatingSurface(outline: outline)) }
+    func coboGlass(in outline: some InsettableShape, interactive: Bool = false) -> some View { modifier(FloatingSurface(outline: outline, interactive: interactive)) }
 
     func coboReadingCard() -> some View {
         padding(14).frame(maxWidth: .infinity, alignment: .leading)

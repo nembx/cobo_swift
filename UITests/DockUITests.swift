@@ -36,6 +36,17 @@ final class DockUITests: XCTestCase {
         }
     }
 
+    @MainActor func testDragAcrossReorderedTabsCommitsOnlyInsideTheStrip() throws {
+        let app = try launch(order: "feed,publish,profile,messages"), feed = app.buttons["dock-feed"], profile = app.buttons["dock-profile"]
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let start = feed.coordinate(withNormalizedOffset: center), end = profile.coordinate(withNormalizedOffset: center)
+        start.press(forDuration: 0.2, thenDragTo: end.withOffset(CGVector(dx: 0, dy: -85)))
+        XCTAssertTrue(feed.isSelected); XCTAssertFalse(app.navigationBars["微博官方登录"].exists)
+        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(app.navigationBars["我"].waitForExistence(timeout: 5)); XCTAssertTrue(profile.isSelected)
+        XCTAssertFalse(app.navigationBars["微博官方登录"].exists)
+    }
+
     @MainActor func testAppTextSizeResizesFeedAndPersists() throws {
         let app = try launch()
         func select(_ size: String) {

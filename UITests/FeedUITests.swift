@@ -122,16 +122,17 @@ final class FeedUITests: XCTestCase {
     }
 
     @MainActor func testHomeDockCompactsAndReturnsToTopWithoutChangingChannels() {
-        let app = fixtureApp(distinctRefresh: true), top = app.buttons["dock-top"], publish = app.buttons["dock-publish"]
-        let expanded = publish.frame.height
-        XCTAssertFalse(top.exists)
+        let app = fixtureApp(distinctRefresh: true), expand = app.buttons["dock-expand"], publish = app.buttons["dock-publish"]
+        XCTAssertTrue(publish.isHittable); XCTAssertFalse(expand.exists)
         app.collectionViews["post-list"].swipeUp(velocity: .fast)
-        XCTAssertTrue(top.waitForExistence(timeout: 4)); XCTAssertLessThan(publish.frame.height, expanded)
-        app.buttons["dock-messages"].tap(); XCTAssertFalse(top.exists)
-        app.buttons["dock-feed"].tap(); XCTAssertTrue(top.waitForExistence(timeout: 4))
-        top.tap(); XCTAssertTrue(top.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(expand.waitForExistence(timeout: 4)); XCTAssertEqual(expand.frame.width, expand.frame.height, accuracy: 1)
+        for item in ["messages", "feed", "profile", "publish", "shortcut"] { XCTAssertFalse(app.buttons["dock-" + item].exists) }
+        let compact = XCTAttachment(screenshot: expand.screenshot()); compact.name = "收起后的底栏"; compact.lifetime = .keepAlways; add(compact)
+        expand.tap(); XCTAssertTrue(publish.waitForExistence(timeout: 4)); XCTAssertFalse(app.buttons["open-post-1000"].isHittable)
+        app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].tap(); XCTAssertTrue(expand.waitForExistence(timeout: 4))
+        expand.press(forDuration: 1); app.buttons["回到顶部"].tap(); XCTAssertTrue(expand.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["open-post-1000"].isHittable); XCTAssertTrue(app.buttons["推荐"].isSelected)
-        XCTAssertEqual(publish.frame.height, expanded, accuracy: 1)
+        XCTAssertTrue(publish.isHittable)
     }
 
     @MainActor func testGalleryPagingZoomAndOneHandedDismissal() {

@@ -6,6 +6,7 @@ struct HomeScreen: View {
     @Binding var refresh: UUID?
     @Binding var scrolled: Bool
     let topRequest: Int
+    let onBrowse: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var feed = Feed.recommended
@@ -19,7 +20,12 @@ struct HomeScreen: View {
             Group {
                 if #available(iOS 18, *) {
                     timeline.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 88 } action: { _, away in position.wrappedValue = away }
-                } else { timeline }
+                        .onScrollPhaseChange { _, phase in if phase == .interacting { onBrowse() } }
+                } else {
+                    timeline.simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
+                        if abs(value.translation.height) > abs(value.translation.width) { onBrowse() }
+                    })
+                }
             }.onChange(of: topRequest) {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { proxy.scrollTo(TimelineAnchor.top, anchor: .top) }
             }
@@ -62,7 +68,7 @@ struct FeedScreen: View {
                     ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-            } row: { PostRow(original: $0, timeline: homeScrolled != nil) }
+            } row: { PostRow(original: $0) }
                 .accessibilityIdentifier("post-list")
         }
     }
@@ -70,43 +76,38 @@ struct FeedScreen: View {
 
 struct PostRow: View {
     let original: Post
-    var timeline = false
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
     var body: some View {
         let post = client.changedPosts[original.id] ?? original
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
             AuthorLine(author: post.body.author, timestamp: post.created, subtitle: post.source)
             WeiboText(text: post.body.text, runs: post.body.runs, limit: 6, openPost: { navigate(.post(post)) })
-                .accessibilityIdentifier("open-post-" + post.id)
+                .lineSpacing(3).accessibilityIdentifier("open-post-" + post.id)
             PostMedia(bodyContent: post.body, postID: post.id)
             if let quote = post.quote { QuoteBlock(quote: quote, limit: 3, postID: post.id) { navigate(.post(post.quotedPost ?? post)) } }
-            Button { navigate(.post(post)) } label: {
-                HStack {
-                    Label("\(post.reposts)", systemImage: "arrowshape.turn.up.right")
-                    Spacer()
-                    Label("\(post.comments)", systemImage: "bubble.right")
-                    Spacer()
-                    Label("\(post.likes)", systemImage: post.liked ? "heart.fill" : "heart").foregroundStyle(post.liked ? Color.pink : .secondary)
-                }.font(.footnote).monospacedDigit().foregroundStyle(.secondary).padding(.top, 3).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
-        }.modifier(PostRowSurface(timeline: timeline))
+            VStack(spacing: 6) {
+                Divider()
+                Button { navigate(.post(post)) } label: {
+                    HStack(spacing: 0) {
+                        metric("arrowshape.turn.up.right", post.reposts)
+                        metric("bubble.right", post.comments)
+                        metric(post.liked ? "heart.fill" : "heart", post.likes).foregroundStyle(post.liked ? Color.pink : .secondary)
+                    }.foregroundStyle(.secondary).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
+                    .accessibilityValue("\(post.reposts) 次转发，\(post.comments) 条评论，\(post.likes) 个赞")
+            }
+        }.coboReadingCard()
         .contextMenu {
             ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }
             ShareLink(item: post.permalink)
         }
     }
-}
 
-private struct PostRowSurface: ViewModifier {
-    let timeline: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if timeline {
-            content.padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(CoboDesign.surface).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-        } else { content.coboReadingCard() }
+    private func metric(_ icon: String, _ count: Int) -> some View {
+        HStack(spacing: 5) { Image(systemName: icon); Text(count.formatted()).monospacedDigit() }
+            .font(.footnote.weight(.medium)).frame(maxWidth: .infinity, minHeight: 24)
     }
 }
 
@@ -116,16 +117,26 @@ struct AuthorLine: View {
     @Environment(\.navigate) private var navigate
     var body: some View {
         Button { if !author.id.isEmpty { navigate(.author(author)) } } label: {
-            HStack {
-                RemoteImage(url: author.avatar, pixels: 120, symbol: "person.fill").frame(width: 38, height: 38).clipShape(Circle())
+            HStack(spacing: 10) {
+                avatar.frame(width: 38, height: 38).clipShape(Circle()).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(author.name).font(.headline)
+                    Text(author.name).font(.subheadline.weight(.semibold))
                     TimestampText(timestamp: timestamp, subtitle: subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }.buttonStyle(.plain)
     }
 
+    @ViewBuilder private var avatar: some View {
+        if let url = author.avatar {
+            RemoteImage(url: url, pixels: 120, symbol: "person.fill")
+        } else {
+            let colors: [Color] = [.indigo, .teal, .orange, .blue, .purple]
+            let seed = author.name.unicodeScalars.first.map { Int($0.value) } ?? 0
+            let color = colors[seed % colors.count]
+            ZStack { color.opacity(0.13); Text(author.name.prefix(1)).font(.headline).foregroundStyle(color) }
+        }
+    }
 }
 
 struct TimestampText: View {
@@ -148,10 +159,11 @@ struct QuoteBlock: View {
     var open: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("@" + quote.author.name).font(.subheadline.weight(.semibold))
+            Label("@" + quote.author.name, systemImage: "arrowshape.turn.up.left.fill").font(.footnote.weight(.semibold))
             WeiboText(text: quote.text, runs: quote.runs, limit: limit, openPost: open).font(.subheadline)
             PostMedia(bodyContent: quote, postID: postID, quoted: true)
-        }.padding(10).background(CoboDesign.canvas, in: RoundedRectangle(cornerRadius: 10))
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

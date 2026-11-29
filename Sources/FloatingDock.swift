@@ -49,20 +49,24 @@ struct CoboTabShell: View {
     @State private var compose = false
     @State private var feedRefresh: UUID?
     @State private var feedScrolled = false
+    @State private var revealed = false
     @State private var topRequest = 0
+
+    private var awayFromTop: Bool { selection == .feed && feedPath.isEmpty && feedScrolled }
 
     var body: some View {
         TabView(selection: $selection) {
-            NavRoot(path: $feedPath) { HomeScreen(refresh: $feedRefresh, scrolled: $feedScrolled, topRequest: topRequest) }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
+            NavRoot(path: $feedPath) { HomeScreen(refresh: $feedRefresh, scrolled: $feedScrolled, topRequest: topRequest, onBrowse: { revealed = false }) }.toolbar(.hidden, for: .tabBar).tag(DockItem.feed)
             NavRoot(path: $messagesPath) { InboxScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.messages)
             NavRoot(path: $profilePath) { AccountScreen() }.toolbar(.hidden, for: .tabBar).tag(DockItem.profile)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !showingDetail {
-                FloatingDock(selection: selection, compact: selection == .feed && feedPath.isEmpty && feedScrolled,
+                FloatingDock(selection: selection, compact: awayFromTop && !revealed, expand: { revealed = true },
                              choose: choose, refresh: refreshFeed, shortcutAction: run, scrollToTop: { topRequest += 1 })
             }
         }
+        .onChange(of: awayFromTop) { revealed = false }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
     }
 
@@ -91,47 +95,109 @@ struct CoboTabShell: View {
 
 private struct FloatingDock: View {
     let selection: DockItem, compact: Bool
+    let expand: () -> Void
     let choose: (DockItem) -> Void, refresh: () -> Void, shortcutAction: (DockShortcut) -> Void, scrollToTop: () -> Void
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Namespace private var highlight
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @GestureState private var dragX: CGFloat?
+
+    private var settle: Animation? { reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18) }
 
     var body: some View {
         let items = DockItem.ordered(order)
-        HStack(spacing: compact ? 5 : 8) {
-            if let pinned = DockShortcut(rawValue: shortcut) {
+        HStack(spacing: 8) {
+            if !compact, let pinned = DockShortcut(rawValue: shortcut) {
                 Menu {
                     ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
                 } label: { circleIcon(pinned.icon) } primaryAction: { shortcutAction(pinned) }
                 .buttonStyle(.plain).accessibilityLabel(pinned.title).accessibilityIdentifier("dock-shortcut")
                 .accessibilityHint("长按显示更多快捷操作")
             }
-            HStack(spacing: 0) {
-                ForEach(items.prefix(3)) { item in
-                    destination(item) {
-                        VStack(spacing: 2) {
-                            Image(systemName: item.icon).symbolVariant(selection == item ? .fill : .none).font(.system(size: compact ? 18 : 20, weight: .medium))
-                            if !compact && !typeSize.isAccessibilitySize { Text(item.title).font(.caption2.weight(.semibold)).lineLimit(1) }
-                        }.foregroundStyle(selection == item ? Color.blue : .secondary)
-                            .frame(minWidth: 44, maxWidth: .infinity).frame(height: compact ? 44 : 48)
-                            .background { if selection == item { Capsule().fill(.blue.opacity(0.16)).matchedGeometryEffect(id: "selection", in: highlight) } }
-                            .contentShape(Capsule())
-                    }
+            ZStack {
+                if compact {
+                    Button(action: expand) {
+                        Image(systemName: "ellipsis").font(.title3.weight(.bold)).foregroundStyle(Color(uiColor: .label))
+                            .frame(width: 50, height: 50).contentShape(Circle())
+                    }.buttonStyle(.plain).accessibilityLabel("展开底栏").accessibilityIdentifier("dock-expand")
+                        .contextMenu { Button("回到顶部", systemImage: "arrow.up.to.line", action: scrollToTop) }
+                        .accessibilityHint("长按可回到顶部").accessibilityAction(named: "回到顶部", scrollToTop)
+                } else {
+                    tabStrip(Array(items.prefix(3))).padding(4)
                 }
-            }.padding(compact ? 2 : 4).coboGlass(in: Capsule())
-            if let item = items.last {
+            }.background { Color.clear.coboGlass(in: Capsule(), interactive: !reduceMotion) }
+            if !compact, let item = items.last {
                 destination(item) { circleIcon(item.icon, selected: item == selection) }
             }
-            if compact {
-                Button(action: scrollToTop) { circleIcon("arrow.up.to.line") }
-                    .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
-            }
-        }.frame(maxWidth: compact ? 308 : 396).padding(.horizontal, 12).padding(.vertical, compact ? 2 : 4)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selection)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: compact)
+        }.frame(maxWidth: 396).padding(.horizontal, 12).padding(.vertical, 4)
+            .animation(settle, value: compact)
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
+    }
+
+    private func tabStrip(_ items: [DockItem]) -> some View {
+        GeometryReader { geometry in
+            let size = geometry.size, slot = max(1, size.width / CGFloat(items.count))
+            let selectedX = items.firstIndex(of: selection).map { (CGFloat($0) + 0.5) * slot }
+            let center = dragX.map { min(max(slot / 2, $0), size.width - slot / 2) } ?? selectedX
+            let hovered = dragX.map { items[index(at: $0, slot: slot, count: items.count)] } ?? selection
+            let lifted = dragX != nil && !reduceMotion
+            ZStack(alignment: .leading) {
+                if let center {
+                    Capsule().fill(.blue.opacity(0.14)).frame(width: slot, height: size.height)
+                        .offset(x: center - slot / 2).allowsHitTesting(false)
+                }
+                if let center, dragX != nil && !reduceTransparency {
+                    dragLens.frame(width: slot, height: size.height)
+                        .scaleEffect(x: lifted ? 1.09 : 1, y: lifted ? 1.12 : 1)
+                        .offset(x: center - slot / 2).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                HStack(spacing: 0) {
+                    ForEach(items) { item in
+                        destination(item) {
+                            VStack(spacing: 2) {
+                                Image(systemName: item.icon).symbolVariant(hovered == item ? .fill : .none).font(.system(size: 20, weight: .semibold))
+                                    .scaleEffect(lifted && hovered == item ? 1.10 : 1)
+                                if !typeSize.isAccessibilitySize { Text(item.title).font(.caption.weight(.semibold)).lineLimit(1) }
+                            }.foregroundStyle(hovered == item ? Color.blue : Color(uiColor: .label))
+                                .frame(maxWidth: .infinity).frame(height: size.height).contentShape(Rectangle())
+                        }
+                    }
+                }
+            }.contentShape(Rectangle())
+                .animation(settle, value: dragX == nil)
+                .animation(settle, value: selection)
+                .highPriorityGesture(DragGesture(minimumDistance: 6)
+                    .updating($dragX) { value, location, transaction in
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                        transaction.animation = nil
+                        location = direction == .leftToRight ? value.location.x : size.width - value.location.x
+                    }.onEnded { value in
+                        guard abs(value.translation.width) > abs(value.translation.height), CGRect(origin: .zero, size: size).contains(value.location) else { return }
+                        let location = direction == .leftToRight ? value.location.x : size.width - value.location.x
+                        choose(items[index(at: location, slot: slot, count: items.count)])
+                    })
+        }.frame(height: 48)
+    }
+
+    private func index(at position: CGFloat, slot: CGFloat, count: Int) -> Int {
+        min(count - 1, max(0, Int(floor(position / slot))))
+    }
+
+    @ViewBuilder private var dragLens: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            Color.clear.glassEffect(.clear.interactive(!reduceMotion), in: Capsule())
+        } else { lensEdge }
+        #else
+        lensEdge
+        #endif
+    }
+
+    private var lensEdge: some View {
+        Capsule().strokeBorder(.linearGradient(colors: [.white.opacity(0.85), .blue.opacity(0.20), .white.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
     }
 
     private func destination(_ item: DockItem, @ViewBuilder label: () -> some View) -> some View {
@@ -145,10 +211,10 @@ private struct FloatingDock: View {
     }
 
     private func circleIcon(_ name: String, selected: Bool = false) -> some View {
-        Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: compact ? 18 : 22, weight: .medium))
-            .foregroundStyle(selected ? Color.blue : .primary).frame(width: compact ? 44 : 56, height: compact ? 44 : 56)
+        Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: 22, weight: .medium))
+            .foregroundStyle(selected ? Color.blue : .primary).frame(width: 56, height: 56)
             .background(.blue.opacity(selected ? 0.16 : 0), in: Circle())
-            .coboGlass(in: Circle()).contentShape(Circle())
+            .coboGlass(in: Circle(), interactive: !reduceMotion).contentShape(Circle())
     }
 }
 
