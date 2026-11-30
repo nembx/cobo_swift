@@ -43,15 +43,19 @@ final class DockUITests: XCTestCase {
         XCTAssertFalse(app.buttons["open-post-900"].exists)
     }
 
-    @MainActor func testDragAcrossReorderedTabsCommitsOnlyInsideTheStrip() throws {
-        let app = try launch(order: "feed,publish,profile,messages"), feed = app.buttons["dock-feed"], profile = app.buttons["dock-profile"]
+    @MainActor func testNativeTabBarDragsAcrossReorderedTabsWithoutPublishing() throws {
+        let app = try launch(order: "feed,publish,profile,messages")
+        let tabs = app.tabBars.buttons, feed = tabs["dock-feed"], profile = tabs["dock-profile"]
         let center = CGVector(dx: 0.5, dy: 0.5)
         let start = feed.coordinate(withNormalizedOffset: center), end = profile.coordinate(withNormalizedOffset: center)
-        start.press(forDuration: 0.2, thenDragTo: end.withOffset(CGVector(dx: 0, dy: -85)))
-        XCTAssertTrue(feed.isSelected); XCTAssertFalse(app.navigationBars["微博官方登录"].exists)
+        XCTAssertTrue(feed.isSelected)
         start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(app.navigationBars["我"].waitForExistence(timeout: 5)); XCTAssertTrue(profile.isSelected)
         XCTAssertFalse(app.navigationBars["微博官方登录"].exists)
+        tabs["dock-publish"].tap()
+        let login = app.navigationBars["微博官方登录"]
+        XCTAssertTrue(login.waitForExistence(timeout: 5)); login.buttons["取消"].tap()
+        XCTAssertTrue(login.waitForNonExistence(timeout: 15)); XCTAssertTrue(profile.isSelected)
     }
 
     @MainActor func testAppTextSizeResizesFeedAndPersists() throws {

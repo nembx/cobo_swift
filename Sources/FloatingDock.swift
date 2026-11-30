@@ -51,6 +51,7 @@ struct CoboTabShell: View {
     @State private var feedScrolled = false
     @State private var revealed = false
     @State private var topRequest = 0
+    @State private var feedTapDeadline: ContinuousClock.Instant?
 
     private var awayFromTop: Bool { selection == .feed && feedPath.isEmpty && feedScrolled }
 
@@ -62,11 +63,16 @@ struct CoboTabShell: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !showingDetail {
-                FloatingDock(selection: selection, compact: awayFromTop && !revealed, expand: { revealed = true },
+                FloatingDock(selection: selection, compact: awayFromTop && !revealed && feedTapDeadline == nil, expand: { revealed = true },
                              choose: choose, refresh: refreshFeed, shortcutAction: run, scrollToTop: { topRequest += 1 })
             }
         }
         .onChange(of: awayFromTop) { revealed = false }
+        .task(id: feedTapDeadline) {
+            guard let deadline = feedTapDeadline else { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            if feedTapDeadline == deadline { feedTapDeadline = nil }
+        }
         .sheet(isPresented: $compose) { Composer(action: .publish) }
     }
 
@@ -76,16 +82,22 @@ struct CoboTabShell: View {
     }
 
     private func choose(_ item: DockItem) {
+        if item == .feed {
+            let now = ContinuousClock.now
+            if let deadline = feedTapDeadline, now < deadline { refreshFeed(); return }
+            feedTapDeadline = now.advanced(by: .milliseconds(350))
+        } else { feedTapDeadline = nil }
         if item == .publish {
             if client.signedIn { compose = true } else { client.loginSheet = true }
         } else { selection = item }
     }
 
     private func refreshFeed() {
-        feedPath.removeAll(); selection = .feed; feedRefresh = UUID()
+        feedTapDeadline = nil; feedPath.removeAll(); selection = .feed; feedRefresh = UUID()
     }
 
     private func run(_ action: DockShortcut) {
+        feedTapDeadline = nil
         switch action {
         case .discover: feedPath = [.discover]; selection = .feed
         case .saved: profilePath = [.saved]; selection = .profile
@@ -100,16 +112,12 @@ private struct FloatingDock: View {
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.layoutDirection) private var direction
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @GestureState private var dragX: CGFloat?
 
     private var settle: Animation? { reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18) }
 
     var body: some View {
         let items = DockItem.ordered(order)
-        HStack(spacing: 8) {
+        HStack(alignment: compact ? .center : .top, spacing: compact ? 8 : 0) {
             if !compact, let pinned = DockShortcut(rawValue: shortcut) {
                 Menu {
                     ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
@@ -124,10 +132,11 @@ private struct FloatingDock: View {
                             .frame(width: 50, height: 50).contentShape(Circle())
                     }.buttonStyle(.plain).accessibilityLabel("展开底栏").accessibilityIdentifier("dock-expand")
                         .accessibilityHint("在当前阅读位置展开导航按钮")
+                        .background { Color.clear.coboGlass(in: Capsule(), interactive: !reduceMotion) }
                 } else {
-                    tabStrip(Array(items.prefix(3))).padding(4)
+                    NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
                 }
-            }.background { Color.clear.coboGlass(in: Capsule(), interactive: !reduceMotion) }
+            }
             if compact {
                 Spacer(minLength: 8)
                 Button(action: scrollToTop) { circleIcon("arrow.up.to.line", diameter: 50) }
@@ -137,78 +146,13 @@ private struct FloatingDock: View {
             }
         }.frame(maxWidth: compact ? .infinity : 396).padding(.horizontal, 12).padding(.vertical, 4)
             .animation(settle, value: compact)
-            .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
-    }
-
-    private func tabStrip(_ items: [DockItem]) -> some View {
-        GeometryReader { geometry in
-            let size = geometry.size, slot = max(1, size.width / CGFloat(items.count))
-            let selectedX = items.firstIndex(of: selection).map { (CGFloat($0) + 0.5) * slot }
-            let center = dragX.map { min(max(slot / 2, $0), size.width - slot / 2) } ?? selectedX
-            let hovered = dragX.map { items[index(at: $0, slot: slot, count: items.count)] } ?? selection
-            let lifted = dragX != nil && !reduceMotion
-            ZStack(alignment: .leading) {
-                if let center {
-                    Capsule().fill(.blue.opacity(0.14)).frame(width: slot, height: size.height)
-                        .offset(x: center - slot / 2).allowsHitTesting(false)
-                }
-                if let center, dragX != nil && !reduceTransparency {
-                    dragLens.frame(width: slot, height: size.height)
-                        .scaleEffect(x: lifted ? 1.09 : 1, y: lifted ? 1.12 : 1)
-                        .offset(x: center - slot / 2).allowsHitTesting(false).accessibilityHidden(true)
-                }
-                HStack(spacing: 0) {
-                    ForEach(items) { item in
-                        destination(item) {
-                            VStack(spacing: 2) {
-                                Image(systemName: item.icon).symbolVariant(hovered == item ? .fill : .none).font(.system(size: 20, weight: .semibold))
-                                    .scaleEffect(lifted && hovered == item ? 1.10 : 1)
-                                if !typeSize.isAccessibilitySize { Text(item.title).font(.caption.weight(.semibold)).lineLimit(1) }
-                            }.foregroundStyle(hovered == item ? Color.blue : Color(uiColor: .label))
-                                .frame(maxWidth: .infinity).frame(height: size.height).contentShape(Rectangle())
-                        }
-                    }
-                }
-            }.contentShape(Rectangle())
-                .animation(settle, value: dragX == nil)
-                .animation(settle, value: selection)
-                .highPriorityGesture(DragGesture(minimumDistance: 6)
-                    .updating($dragX) { value, location, transaction in
-                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        transaction.animation = nil
-                        location = direction == .leftToRight ? value.location.x : size.width - value.location.x
-                    }.onEnded { value in
-                        guard abs(value.translation.width) > abs(value.translation.height), CGRect(origin: .zero, size: size).contains(value.location) else { return }
-                        let location = direction == .leftToRight ? value.location.x : size.width - value.location.x
-                        choose(items[index(at: location, slot: slot, count: items.count)])
-                    })
-        }.frame(height: 48)
-    }
-
-    private func index(at position: CGFloat, slot: CGFloat, count: Int) -> Int {
-        min(count - 1, max(0, Int(floor(position / slot))))
-    }
-
-    @ViewBuilder private var dragLens: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            Color.clear.glassEffect(.clear.interactive(!reduceMotion), in: Capsule())
-        } else { lensEdge }
-        #else
-        lensEdge
-        #endif
-    }
-
-    private var lensEdge: some View {
-        Capsule().strokeBorder(.linearGradient(colors: [.white.opacity(0.85), .blue.opacity(0.20), .white.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
     }
 
     private func destination(_ item: DockItem, @ViewBuilder label: () -> some View) -> some View {
         let button = Button { choose(item) } label: { label() }.buttonStyle(.plain)
         return Group {
             if item == .feed {
-                button.simultaneousGesture(TapGesture(count: 2).onEnded(refresh))
-                    .accessibilityAction(named: "刷新时间线", refresh)
+                button.accessibilityAction(named: "刷新时间线", refresh)
             } else { button }
         }.accessibilityLabel(item.title).accessibilityIdentifier("dock-" + item.rawValue)
             .accessibilityAddTraits(selection == item ? .isSelected : [])
@@ -219,5 +163,65 @@ private struct FloatingDock: View {
             .foregroundStyle(selected ? Color.blue : .primary).frame(width: diameter, height: diameter)
             .background(.blue.opacity(selected ? 0.16 : 0), in: Circle())
             .coboGlass(in: Circle(), interactive: !reduceMotion).contentShape(Circle())
+    }
+}
+
+private struct NativeTabStrip: UIViewRepresentable {
+    let items: [DockItem], selection: DockItem
+    let choose: (DockItem) -> Void, refresh: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITabBar {
+        let bar = UITabBar()
+        bar.delegate = context.coordinator
+        return bar
+    }
+
+    func updateUIView(_ bar: UITabBar, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        if coordinator.order != items {
+            coordinator.order = items
+            bar.items = items.map { item in
+                let tab = UITabBarItem(title: item.title, image: UIImage(systemName: item.icon), selectedImage: UIImage(systemName: item.icon + ".fill"))
+                tab.accessibilityIdentifier = "dock-" + item.rawValue
+                if item == .feed {
+                    tab.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "刷新时间线") { [weak coordinator] _ in
+                        coordinator?.parent.refresh(); return true
+                    }]
+                }
+                return tab
+            }
+        }
+        syncSelection(in: bar)
+    }
+
+    private func syncSelection(in bar: UITabBar) {
+        let selected = items.firstIndex(of: selection).flatMap { bar.items?[$0] }
+        if bar.selectedItem !== selected { bar.selectedItem = selected }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    final class Coordinator: NSObject, UITabBarDelegate {
+        var parent: NativeTabStrip
+        var order: [DockItem] = []
+
+        init(_ parent: NativeTabStrip) { self.parent = parent }
+
+        func tabBar(_ tabBar: UITabBar, didSelect tab: UITabBarItem) {
+            guard let index = tabBar.items?.firstIndex(of: tab) else { return }
+            let item = order[index]
+            parent.choose(item)
+            if item == .publish {
+                DispatchQueue.main.async { [weak self, weak tabBar] in
+                    if let self, let tabBar { parent.syncSelection(in: tabBar) }
+                }
+            }
+        }
     }
 }
