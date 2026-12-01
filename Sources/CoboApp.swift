@@ -28,7 +28,7 @@ struct CoboApp: App {
     }
 }
 
-enum Route: Hashable { case post(Post), editHistory(String), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), chat(Conversation) }
+enum Route: Hashable { case post(Post), editHistory(String), author(Author), discover, search(String), people(PeopleSource), saved, history, readLater, readingPost(Post), thread(Post, Reply), chat(Conversation), interactions }
 private struct NavigateKey: EnvironmentKey { static let defaultValue: (Route) -> Void = { _ in } }
 extension EnvironmentValues {
     var navigate: (Route) -> Void {
@@ -57,6 +57,7 @@ struct NavRoot<Root: View>: View {
                 case .readingPost(let post): DetailScreen(initial: post).onAppear { client.setRead(post.id, to: true) }
                 case .thread(let post, let root): CommentThread(post: post, root: root)
                 case .chat(let conversation): ChatScreen(conversation: conversation)
+                case .interactions: InteractionsScreen()
                 }
             }
         }.environment(\.navigate) { path.append($0) }
@@ -67,29 +68,26 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
     var refresh: Binding<UUID?> = .constant(nil)
     var restore: (() async -> Page<Item>?)? = nil
+    var isVisible: ((Item) -> Bool)?
+    @State var pager = Pager<Item>()
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
-    @State private var pager = Pager<Item>()
-
     var body: some View {
         List {
             header()
-            PagedRows(pager: pager, empty: empty, fetch: fetch, row: row)
+            PagedRows(pager: pager, empty: empty, fetch: fetch, isVisible: isVisible, row: row)
         }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
         .overlay(alignment: .top) {
             if refresh.wrappedValue != nil && pager.loading { ProgressView("正在刷新").font(.caption).padding(8).background(.regularMaterial, in: Capsule()).allowsHitTesting(false) }
         }
         .refreshable { await pager.load(first: true, fetch: fetch) }
         .task(id: refresh.wrappedValue) {
-            if let request = refresh.wrappedValue {
-                await pager.load(first: true, fetch: fetch)
-                if !Task.isCancelled && refresh.wrappedValue == request { refresh.wrappedValue = nil }
-            } else if !pager.started {
-                await pager.load(first: true) { cursor in
-                    if let saved = await restore?() { return saved }
-                    return try await fetch(cursor)
-                }
+            let request = refresh.wrappedValue
+            guard request != nil || !pager.started else { return }
+            await pager.load(first: true, restore: restore, fetch: fetch)
+            if let request, !Task.isCancelled, refresh.wrappedValue == request {
+                refresh.wrappedValue = nil
             }
         }
     }
@@ -97,21 +95,32 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
 
 struct PagedRows<Item: Identifiable, Row: View>: View {
     let pager: Pager<Item>, empty: String, fetch: Pager<Item>.Fetch
+    var retryWhenEmpty = true
+    var isVisible: ((Item) -> Bool)?
     @ViewBuilder let row: (Item) -> Row
     @Environment(Client.self) private var client
 
     var body: some View {
-        ForEach(pager.items) { item in row(item) }
+        let visibleItems = isVisible.map { pager.items.filter($0) } ?? pager.items
+        let allowsRetry = retryWhenEmpty || !visibleItems.isEmpty
+        ForEach(visibleItems) { item in row(item) }
         if let error = pager.error {
             VStack(spacing: 10) {
                 Label("载入失败", systemImage: "exclamationmark.circle").font(.headline)
-                Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if allowsRetry { Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                 if pager.authRequired { Button("登录或重新验证微博") { client.loginSheet = true }.buttonStyle(.borderedProminent) }
-                Button("重试") { Task { await pager.load(first: pager.failedFirst, fetch: fetch) } }.buttonStyle(.bordered)
+                if allowsRetry {
+                    Button("重试") { Task { await pager.load(first: pager.failedFirst, fetch: fetch) } }.buttonStyle(.bordered)
+                }
             }.frame(maxWidth: .infinity).padding(.vertical)
         } else if let cursor = pager.cursor {
-            ProgressView().frame(maxWidth: .infinity).task(id: cursor) { await pager.load(first: false, fetch: fetch) }
-        } else if pager.items.isEmpty {
+            if visibleItems.isEmpty && !pager.items.isEmpty {
+                if pager.loading { ProgressView().frame(maxWidth: .infinity) }
+                else { Button("加载更多微博") { Task { await pager.load(first: false, fetch: fetch) } } }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).task(id: cursor) { await pager.load(first: false, fetch: fetch) }
+            }
+        } else if visibleItems.isEmpty {
             if pager.started { ContentUnavailableView(empty, systemImage: "tray") }
             else { ProgressView().frame(maxWidth: .infinity) }
         }

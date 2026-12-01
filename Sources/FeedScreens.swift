@@ -1,40 +1,70 @@
 import SwiftUI
 
-private enum TimelineAnchor { case top }
+private enum TimelineAnchor: Sendable { case top, viewport }
 
 struct HomeScreen: View {
     @Binding var refresh: UUID?
     @Binding var scrolled: Bool
     let topRequest: Int
     let onBrowse: () -> Void
+    @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var feed = Feed.recommended
+    @State private var offeredPosition: TimelinePosition?
+    @State private var resumeRequest: TimelinePosition?
+    @State private var loadedPosition = false
+    @State private var browsedChannel: Feed?
+    @State private var lastRecordedID: String?
 
     var body: some View {
-        ScrollViewReader { proxy in
-            let channel = feed
-            let position = Binding(get: { scrolled }, set: { if feed == channel { scrolled = $0 } })
-            let timeline = FeedScreen(feed: channel, refresh: $refresh, homeScrolled: position).id(channel)
-                .environment(\.defaultMinListRowHeight, 1)
-            Group {
-                if #available(iOS 18, *) {
-                    timeline.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 88 } action: { _, away in position.wrappedValue = away }
-                        .onScrollPhaseChange { _, phase in if phase == .interacting { onBrowse() } }
-                } else {
-                    timeline.simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
+        let channel = feed
+        let position = Binding(get: { scrolled }, set: { if feed == channel { scrolled = $0 } })
+        let timeline = FeedScreen(feed: channel, refresh: $refresh, homeScrolled: position, topRequest: topRequest, resume: $resumeRequest, onReading: { post in
+            guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
+            lastRecordedID = post.id
+            client.rememberTimelinePosition(post, in: channel)
+        }).id(channel).environment(\.defaultMinListRowHeight, 1)
+        Group {
+            if #available(iOS 18, *) {
+                timeline.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 88 } action: { _, away in position.wrappedValue = away }
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { browsedChannel = channel; onBrowse() }
+                    }
+            } else {
+                timeline.simultaneousGesture(DragGesture(minimumDistance: 16)
+                    .onChanged { value in
+                        if abs(value.translation.height) > abs(value.translation.width), browsedChannel != channel { browsedChannel = channel }
+                    }
+                    .onEnded { value in
                         if abs(value.translation.height) > abs(value.translation.width) { onBrowse() }
                     })
-                }
-            }.onChange(of: topRequest) {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { proxy.scrollTo(TimelineAnchor.top, anchor: .top) }
             }
         }
+        .onAppear {
+            guard !loadedPosition else { return }
+            loadedPosition = true
+            offeredPosition = client.lastTimelinePosition()
+        }
+        .onChange(of: feed) {
+            refresh = nil; scrolled = false; browsedChannel = nil; lastRecordedID = nil
+            if resumeRequest?.feed != feed { resumeRequest = nil }
+        }
+        .onChange(of: topRequest) { browsedChannel = nil }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
         }
         .toolbar {
+            if let offeredPosition, let previousFeed = offeredPosition.feed, client.library.timelineFilters.allows(offeredPosition.post) {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        self.offeredPosition = nil
+                        resumeRequest = offeredPosition
+                        feed = previousFeed
+                    } label: { Label("继续上次浏览", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly) }
+                    .accessibilityIdentifier("resume-timeline")
+                }
+            }
             ToolbarItem(placement: .principal) {
                 if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
                 else { channels.pickerStyle(.segmented).frame(width: 192) }
@@ -45,7 +75,6 @@ struct HomeScreen: View {
 
     private var channels: some View {
         Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following], id: \.self) { Text($0.title).tag($0) } }
-            .onChange(of: feed) { refresh = nil; scrolled = false }
     }
 }
 
@@ -53,31 +82,95 @@ struct FeedScreen: View {
     let feed: Feed
     var refresh: Binding<UUID?> = .constant(nil)
     var homeScrolled: Binding<Bool>?
+    var topRequest = 0
+    var resume: Binding<TimelinePosition?> = .constant(nil)
+    var onReading: ((Post) -> Void)?
     @State private var profile: ProfileInfo?
+    @State private var pager = Pager<Post>()
+    @State private var resumeJump: String?
+    @State private var resuming = false
     @Environment(Client.self) private var client
+    @Environment(\.navigate) private var navigate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
-            PagedList(empty: "没有找到微博", refresh: refresh, restore: { await client.cachedFeed(feed) }, fetch: { try await client.timeline(feed, cursor: $0) }) {
-                if let homeScrolled {
-                    let anchor = Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
-                    if #available(iOS 18, *) { anchor }
-                    else { anchor.onAppear { homeScrolled.wrappedValue = false }.onDisappear { homeScrolled.wrappedValue = true } }
-                } else if case .user(let author) = feed {
-                    ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                }
-            } row: { PostRow(original: $0) }
-                .accessibilityIdentifier("post-list")
+            ScrollViewReader { proxy in
+                timeline
+                    .onChange(of: topRequest) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { proxy.scrollTo(TimelineAnchor.top, anchor: .top) }
+                    }
+                    .onChange(of: resumeJump) { _, id in
+                        if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
+                    }
+                    .task(id: readyPosition?.post.id) {
+                        if let position = readyPosition { await resumeTimeline(at: position) }
+                    }
+            }
         }
+    }
+
+    private var readyPosition: TimelinePosition? {
+        guard pager.started, !pager.loading || resuming, resume.wrappedValue?.feed == feed else { return nil }
+        return resume.wrappedValue
+    }
+
+    private func resumeTimeline(at position: TimelinePosition) async {
+        resuming = true
+        defer { resuming = false }
+        let id = position.post.id
+        for _ in 0..<3 {
+            guard !Task.isCancelled, !pager.loading, pager.error == nil, pager.cursor != nil,
+                  !pager.items.contains(where: { $0.id == id }) else { break }
+            await pager.load(first: false) { try await client.timeline(feed, cursor: $0) }
+        }
+        guard !Task.isCancelled, resume.wrappedValue == position else { return }
+        resume.wrappedValue = nil
+        let filters = client.library.timelineFilters
+        if let loaded = pager.items.first(where: { $0.id == id }) {
+            if filters.allows(loaded) { resumeJump = id }
+        } else if filters.allows(position.post) {
+            navigate(.post(position.post))
+        }
+    }
+
+    private var timeline: some View {
+        let filters = homeScrolled.map { _ in client.library.timelineFilters }
+        return PagedList(empty: "没有找到微博", refresh: refresh, restore: { await client.cachedFeed(feed) },
+                         isVisible: filters.map { $0.allows }, pager: pager, fetch: { try await client.timeline(feed, cursor: $0) }) {
+            if let homeScrolled {
+                let anchor = Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
+                if #available(iOS 18, *) { anchor }
+                else { anchor.onAppear { homeScrolled.wrappedValue = false }.onDisappear { homeScrolled.wrappedValue = true } }
+            } else if case .user(let author) = feed {
+                ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+        } row: { post in
+            if let onReading {
+                PostRow(original: post, timelineActions: true)
+                    .onGeometryChange(for: Bool.self) { geometry in
+                        let rect = geometry.frame(in: .named(TimelineAnchor.viewport))
+                        return rect.minY <= 44 && rect.maxY > 44
+                    } action: { atTop in
+                        if atTop { onReading(post) }
+                    }
+            } else {
+                PostRow(original: post)
+            }
+        }.coordinateSpace(.named(TimelineAnchor.viewport)).accessibilityIdentifier("post-list")
     }
 }
 
 struct PostRow: View {
     let original: Post
+    var timelineActions = false
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
+    @State private var addKeyword = false
+    @State private var keyword = ""
     var body: some View {
         let post = client.changedPosts[original.id] ?? original
         VStack(alignment: .leading, spacing: 11) {
@@ -102,6 +195,22 @@ struct PostRow: View {
             ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }
             ShareLink(item: post.permalink)
+            if timelineActions {
+                Button("隐藏这条微博", systemImage: "eye.slash") {
+                    client.updateTimelineFilters { $0.posts[post.id] = String(post.body.text.prefix(60)).nonempty ?? post.body.author.name }
+                }
+                if !post.body.author.id.isEmpty {
+                    Button("屏蔽作者", systemImage: "person.crop.circle.badge.minus") {
+                        client.updateTimelineFilters { $0.authors[post.body.author.id] = post.body.author.name }
+                    }
+                }
+                Button("屏蔽关键词", systemImage: "text.badge.minus") { keyword = ""; addKeyword = true }
+            }
+        }
+        .alert("屏蔽关键词", isPresented: $addKeyword) {
+            TextField("关键词", text: $keyword)
+            Button("屏蔽") { client.updateTimelineFilters { $0.addKeyword(keyword) } }
+            Button("取消", role: .cancel) {}
         }
     }
 

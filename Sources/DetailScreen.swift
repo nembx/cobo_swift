@@ -45,7 +45,7 @@ struct DetailScreen: View {
             }.coboReadingCard()
             activityHeader
             if activity == .comments {
-                PagedRows(pager: comments, empty: "还没有评论", fetch: fetchComments) { reply in
+                PagedRows(pager: comments, empty: "还没有评论", fetch: fetchComments, retryWhenEmpty: false) { reply in
                     CommentLine(comment: reply, postAuthorID: post.body.author.id, openThread: { navigate(.thread(post, reply)) }) { write(.reply(post, reply)) }
                 }
             } else {

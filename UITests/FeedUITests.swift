@@ -3,7 +3,7 @@ import UIKit
 
 final class FeedUITests: XCTestCase {
     private enum VideoFixture { case original, quotedWithPhoto, detailOnlyPoster, brokenPoster }
-    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false) -> XCUIApplication {
+    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false, failFirstCommentsRequest: Bool = false, storage: UUID? = nil) -> XCUIApplication {
         let picture = ["url": "https://fixture.invalid/photo.png"]
         let user = ["id": "2", "screen_name": "测试作者"]
         let now = Int(Date.now.timeIntervalSince1970)
@@ -38,6 +38,10 @@ final class FeedUITests: XCTestCase {
         let routes: [String: Any] = ["/api/container/getIndex": ["ok": 1, "data": ["cards": cards, "userInfo": profile]], "/statuses/show": ["ok": 1, "data": detail], "/comments/hotflow": ["ok": 1, "data": ["data": [root]]], "/api/comments/show": ["ok": 1, "data": ["data": [["id": "3", "user": user, "text": "最新评论"]]]], "/comments/hotFlowChild": ["ok": 1, "data": [child]], "/api/statuses/repostTimeline": ["ok": 1, "data": ["data": [cards[1]["mblog"]!], "max": 1]]]
         var responses = routes.mapValues { try! JSONSerialization.data(withJSONObject: $0) }
         if distinctRefresh { responses["/api/container/getIndex#refresh"] = Data(#"{"ok":1,"data":{"cards":[{"mblog":{"id":900,"text":"刷新后的微博"}}]}}"#.utf8) }
+        if failFirstCommentsRequest {
+            responses["/comments/hotflow#refresh"] = responses["/comments/hotflow"]
+            responses["/comments/hotflow"] = Data(#"{"ok":0,"msg":"评论加载失败，请稍后重试。"}"#.utf8)
+        }
         responses["/ajax/statuses/editHistory"] = Data(#"{"ok":1,"max_page":1,"statuses":[{"text":"修订后的正文"},{"history_type":1,"text":"修改了可见范围"}]}"#.utf8)
         responses["/photo.png"] = UIImage(systemName: "photo.fill")!.pngData()!
         if livePhoto { responses["/clip.mov"] = Data("unavailable".utf8) }
@@ -49,6 +53,7 @@ final class FeedUITests: XCTestCase {
             }
         }
         let app = XCUIApplication(); app.launchEnvironment["COBO_UI_RESPONSES"] = String(decoding: try! JSONEncoder().encode(responses), as: UTF8.self)
+        if let storage { app.launchEnvironment["COBO_UI_STORAGE"] = storage.uuidString }
         app.launchArguments = probe ? ["-measure-scroll"] : []; app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["open-post-1000"].firstMatch.waitForExistence(timeout: 8))
         return app
@@ -121,14 +126,30 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 3))
     }
 
+    @MainActor func testReopeningPostReloadsCommentsWithoutRetryButton() {
+        let app = fixtureApp(failFirstCommentsRequest: true), post = app.buttons["open-post-1000"]
+        post.tap()
+        XCTAssertTrue(app.staticTexts["载入失败"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["评论加载失败，请稍后重试。"].exists)
+        XCTAssertFalse(app.buttons["重试"].exists)
+        app.navigationBars["微博正文"].buttons.firstMatch.tap()
+        post.tap()
+        XCTAssertTrue(app.staticTexts["评论正文"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testHomeDockCompactsAndReturnsToTopWithoutChangingChannels() {
         let app = fixtureApp(distinctRefresh: true), expand = app.buttons["dock-expand"], publish = app.buttons["dock-publish"]
         let top = app.buttons["dock-top"]
         XCTAssertTrue(publish.isHittable); XCTAssertFalse(expand.exists); XCTAssertFalse(top.exists)
+        let expandedFrame = publish.frame
+        XCTAssertEqual(app.tabBars.firstMatch.frame.midY, expandedFrame.midY, accuracy: 2)
         app.collectionViews["post-list"].swipeUp(velocity: .fast)
         XCTAssertTrue(expand.waitForExistence(timeout: 4)); XCTAssertEqual(expand.frame.width, expand.frame.height, accuracy: 1)
         for item in ["messages", "feed", "profile", "publish", "shortcut"] { XCTAssertFalse(app.buttons["dock-" + item].exists) }
         XCTAssertTrue(top.isHittable); XCTAssertLessThan(expand.frame.maxX, app.frame.midX); XCTAssertGreaterThan(top.frame.minX, app.frame.midX)
+        XCTAssertEqual(expand.frame.midY, expandedFrame.midY, accuracy: 2)
+        XCTAssertEqual(top.frame.midY, expandedFrame.midY, accuracy: 2)
+        XCTAssertEqual(top.frame.maxX, expandedFrame.maxX, accuracy: 2)
         let compact = XCTAttachment(screenshot: app.screenshot()); compact.name = "收起后的底栏"; compact.lifetime = .keepAlways; add(compact)
         expand.tap(); XCTAssertTrue(publish.waitForExistence(timeout: 4)); XCTAssertFalse(app.buttons["open-post-1000"].isHittable)
         app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].tap(); XCTAssertTrue(expand.waitForExistence(timeout: 4))
@@ -142,6 +163,29 @@ final class FeedUITests: XCTestCase {
         app.collectionViews["post-list"].swipeUp(velocity: .fast)
         app.buttons["dock-expand"].tap(); app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].doubleTap()
         XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testReturningFromBackgroundKeepsHomeFeed() {
+        let app = fixtureApp(distinctRefresh: true)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertFalse(app.buttons["open-post-900"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["open-post-1000"].isHittable)
+    }
+
+    @MainActor func testColdLaunchCanResumeScrollingFromSavedPost() {
+        let app = fixtureApp(storage: UUID()), firstPost = app.buttons["open-post-1000"]
+        app.collectionViews["post-list"].swipeUp(velocity: .fast)
+        XCTAssertTrue(app.buttons["dock-expand"].waitForExistence(timeout: 5))
+        XCTAssertFalse(firstPost.isHittable)
+        app.terminate()
+        app.launch()
+        let resume = app.buttons["resume-timeline"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstPost.isHittable)
+        resume.tap()
+        XCTAssertTrue(app.buttons["dock-expand"].waitForExistence(timeout: 5))
+        XCTAssertFalse(firstPost.isHittable)
     }
 
     @MainActor func testGalleryPagingZoomAndOneHandedDismissal() {

@@ -106,46 +106,100 @@ struct CoboTabShell: View {
 }
 
 private struct FloatingDock: View {
+    private enum Surface: Hashable { case navigation, trailing, shortcut }
+
     let selection: DockItem, compact: Bool
     let expand: () -> Void
     let choose: (DockItem) -> Void, refresh: () -> Void, shortcutAction: (DockShortcut) -> Void, scrollToTop: () -> Void
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var surfaces
 
+    private let rowHeight: CGFloat = 56
+    private let compactDiameter: CGFloat = 50
     private var settle: Animation? { reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18) }
 
     var body: some View {
+        glassContainer { controls }
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .animation(settle, value: compact)
+    }
+
+    private var controls: some View {
         let items = DockItem.ordered(order)
-        HStack(alignment: compact ? .center : .top, spacing: compact ? 8 : 0) {
-            if !compact, let pinned = DockShortcut(rawValue: shortcut) {
-                Menu {
-                    ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
-                } label: { circleIcon(pinned.icon) } primaryAction: { shortcutAction(pinned) }
-                .buttonStyle(.plain).accessibilityLabel(pinned.title).accessibilityIdentifier("dock-shortcut")
-                .accessibilityHint("长按显示更多快捷操作")
-            }
-            ZStack {
-                if compact {
-                    Button(action: expand) {
+        return HStack(spacing: 8) {
+            if compact {
+                Button(action: expand) {
+                    surface(.navigation, interactive: true) {
                         Image(systemName: selection.icon).symbolVariant(.fill).font(.title3.weight(.semibold)).foregroundStyle(.blue)
-                            .frame(width: 50, height: 50).contentShape(Circle())
-                    }.buttonStyle(.plain).accessibilityLabel("展开底栏").accessibilityIdentifier("dock-expand")
-                        .accessibilityHint("在当前阅读位置展开导航按钮")
-                        .background { Color.clear.coboGlass(in: Capsule(), interactive: !reduceMotion) }
-                } else {
+                            .frame(width: compactDiameter, height: compactDiameter).contentShape(Circle())
+                    }
+                }.buttonStyle(.plain).accessibilityLabel("展开底栏").accessibilityIdentifier("dock-expand")
+                    .accessibilityHint("在当前阅读位置展开导航按钮")
+                Spacer(minLength: 0)
+                Button(action: scrollToTop) {
+                    surface(.trailing, interactive: true) { circleIcon("arrow.up.to.line", diameter: compactDiameter) }
+                }.buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
+            } else {
+                if let pinned = DockShortcut(rawValue: shortcut) {
+                    Menu {
+                        ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
+                    } label: {
+                        surface(.shortcut, interactive: true) { circleIcon(pinned.icon, diameter: rowHeight) }
+                    } primaryAction: { shortcutAction(pinned) }
+                    .buttonStyle(.plain).accessibilityLabel(pinned.title).accessibilityIdentifier("dock-shortcut")
+                    .accessibilityHint("长按显示更多快捷操作")
+                }
+                surface(.navigation) {
                     NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
+                        .frame(maxWidth: .infinity).frame(height: rowHeight)
+                }
+                if let item = items.last {
+                    destination(item) {
+                        surface(.trailing, interactive: true) {
+                            circleIcon(item.icon, selected: item == selection, diameter: rowHeight)
+                        }
+                    }
                 }
             }
-            if compact {
-                Spacer(minLength: 8)
-                Button(action: scrollToTop) { circleIcon("arrow.up.to.line", diameter: 50) }
-                    .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
-            } else if let item = items.last {
-                destination(item) { circleIcon(item.icon, selected: item == selection) }
-            }
-        }.frame(maxWidth: compact ? .infinity : 396).padding(.horizontal, 12).padding(.vertical, 4)
-            .animation(settle, value: compact)
+        }.frame(maxWidth: 396).frame(height: rowHeight)
+    }
+
+    @ViewBuilder private func glassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *), !reduceTransparency {
+            GlassEffectContainer(spacing: 0, content: content)
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
+    }
+
+    @ViewBuilder private func surface<Content: View>(_ id: Surface, interactive: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *), !reduceTransparency {
+            content().glassEffect(.regular.interactive(interactive && !reduceMotion), in: Capsule())
+                .glassEffectID(id, in: surfaces)
+                .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
+        } else {
+            materialSurface(id, content: content)
+        }
+        #else
+        materialSurface(id, content: content)
+        #endif
+    }
+
+    private func materialSurface<Content: View>(_ id: Surface, content: () -> Content) -> some View {
+        content().background {
+            Color.clear.coboGlass(in: Capsule())
+                .matchedGeometryEffect(id: id, in: surfaces)
+                .allowsHitTesting(false)
+        }
     }
 
     private func destination(_ item: DockItem, @ViewBuilder label: () -> some View) -> some View {
@@ -158,11 +212,11 @@ private struct FloatingDock: View {
             .accessibilityAddTraits(selection == item ? .isSelected : [])
     }
 
-    private func circleIcon(_ name: String, selected: Bool = false, diameter: CGFloat = 56) -> some View {
+    private func circleIcon(_ name: String, selected: Bool = false, diameter: CGFloat) -> some View {
         Image(systemName: name).symbolVariant(selected ? .fill : .none).font(.system(size: 22, weight: .medium))
             .foregroundStyle(selected ? Color.blue : .primary).frame(width: diameter, height: diameter)
             .background(.blue.opacity(selected ? 0.16 : 0), in: Circle())
-            .coboGlass(in: Circle(), interactive: !reduceMotion).contentShape(Circle())
+            .contentShape(Circle())
     }
 }
 
@@ -174,6 +228,10 @@ private struct NativeTabStrip: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITabBar {
         let bar = UITabBar()
+        let appearance = UITabBarAppearance()
+        appearance.configureWithTransparentBackground()
+        bar.standardAppearance = appearance
+        bar.scrollEdgeAppearance = appearance
         bar.delegate = context.coordinator
         return bar
     }
@@ -203,8 +261,8 @@ private struct NativeTabStrip: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? {
-        guard let width = proposal.width else { return nil }
-        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        guard let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
     }
 
     final class Coordinator: NSObject, UITabBarDelegate {

@@ -20,6 +20,57 @@ final class NativeTests: XCTestCase {
         XCTAssertNil(outgoing.avatar(in: direct)); XCTAssertNil(Conversation(["user": ["id": 7]])?.avatar)
     }
 
+    func testInteractionsLoadCommentsAndMentionsWithDesktopPagination() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [InteractionContract.self]
+        let api = WeiboAPI(configuration: config)
+        let first = try await api.interactions(.comments, cursor: nil)
+        XCTAssertEqual(first.next, "7000")
+        XCTAssertEqual(first.items.map(\.id), ["7001"])
+        XCTAssertEqual(first.items.first?.action, "回复了你的评论")
+        XCTAssertEqual(first.items.first?.replyText, "原评论")
+        XCTAssertEqual(first.items.first?.post?.id, "5000")
+
+        let last = try await api.interactions(.comments, cursor: first.next)
+        XCTAssertTrue(last.items.isEmpty)
+        XCTAssertNil(last.next)
+        let postMentions = try await api.interactions(.postMentions, cursor: nil)
+        XCTAssertEqual(postMentions.items.first?.post?.id, "5001")
+        let commentMentions = try await api.interactions(.commentMentions, cursor: nil)
+        XCTAssertEqual(commentMentions.items.first?.text, "提到了你")
+        XCTAssertNil(commentMentions.items.first?.post)
+    }
+
+    func testTimelineFiltersMatchHiddenPostsAuthorsAndQuotedKeywords() throws {
+        let post = try XCTUnwrap(Post(["id": 1, "text": "新作品", "user": ["id": 2], "retweeted_status": ["id": 4, "text": "Swift 新闻", "user": ["id": 3]]]))
+        var filters = TimelineFilters()
+        XCTAssertTrue(filters.allows(post))
+        filters.posts["1"] = "新作品"
+        XCTAssertFalse(filters.allows(post))
+        filters.posts.removeAll()
+        filters.authors["2"] = "博主"
+        XCTAssertFalse(filters.allows(post))
+        filters.authors = ["3": "原作者"]
+        XCTAssertFalse(filters.allows(post))
+        filters.authors.removeAll()
+        filters.addKeyword(" SWIFT ")
+        filters.addKeyword("swift")
+        filters.addKeyword(" ")
+        XCTAssertEqual(filters.keywords, ["SWIFT"])
+        XCTAssertFalse(filters.allows(post))
+        let encoded = try JSONEncoder().encode(filters)
+        XCTAssertFalse(try JSONDecoder().decode(TimelineFilters.self, from: encoded).allows(post))
+    }
+
+    func testTimelinePositionRestoresChannelAndPostFromStorage() throws {
+        let post = try XCTUnwrap(Post(["id": 42, "text": "上次读到这里"]))
+        let position = TimelinePosition(channel: "following", post: post)
+        let restored = try JSONDecoder().decode(TimelinePosition.self, from: JSONEncoder().encode(position))
+        XCTAssertEqual(restored.feed, .following)
+        XCTAssertEqual(restored.post.id, "42")
+        XCTAssertEqual(restored.post.body.text, "上次读到这里")
+    }
+
     func testPhotoGridHeightIsStableBetweenListMeasurementPasses() {
         for (columns, count) in [(1, 1), (2, 4), (3, 9)] {
             let grid = PostPhotoGrid(columns: columns)
@@ -155,6 +206,28 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.id), ["a", "b"]); XCTAssertNil(model.cursor)
         await model.load(first: true) { _ in throw ServiceError.invalid }
         XCTAssertEqual(model.items.count, 2); XCTAssertNotNil(model.error)
+    }
+
+    @MainActor func testPagerShowsCachedFeedWhileFetchingFreshFirstPage() async {
+        let model = Pager<Post>(), cached = Post(["id": "cached"])!, fresh = Post(["id": "fresh"])!
+        await model.load(first: true, restore: { Page(items: [cached], next: "cached-cursor") }) { cursor in
+            XCTAssertEqual(model.items.map(\.id), ["cached"])
+            XCTAssertNil(model.cursor)
+            XCTAssertNil(cursor)
+            return Page(items: [fresh], next: "fresh-cursor")
+        }
+        XCTAssertEqual(model.items.map(\.id), ["fresh"])
+        XCTAssertEqual(model.cursor, "fresh-cursor")
+    }
+
+    @MainActor func testPagerKeepsCachedFeedWhenFirstRequestFails() async {
+        let model = Pager<Post>(), cached = Post(["id": "cached"])!
+        await model.load(first: true, restore: { Page(items: [cached], next: nil) }) { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertEqual(model.items.map(\.id), ["cached"])
+        XCTAssertNotNil(model.error)
+        XCTAssertTrue(model.failedFirst)
     }
 
     @MainActor func testSupersededRequestCannotReplaceRefreshedFeed() async {
@@ -402,6 +475,7 @@ final class NativeTests: XCTestCase {
     func testBuildOneLibraryDecodesWithoutLosingData() throws {
         let old = try JSONDecoder().decode(Library.self, from: Data(#"{"saved":[],"history":[],"draft":"旧版草稿"}"#.utf8))
         XCTAssertEqual(old.draft, "旧版草稿"); XCTAssertTrue(old.readLater.isEmpty)
+        XCTAssertTrue(old.timelineFilters.posts.isEmpty && old.timelineFilters.authors.isEmpty && old.timelineFilters.keywords.isEmpty)
     }
 
     func testJPEGDownsamplingCapsPixelCount() async throws {
@@ -431,6 +505,36 @@ final class NativeTests: XCTestCase {
 private final class LoginRequestRecorder: WKWebView {
     var onRequest: ((URLRequest) -> Void)?
     override func load(_ request: URLRequest) -> WKNavigation? { onRequest?(request); return nil }
+}
+
+private final class InteractionContract: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, url.host == "weibo.com", request.value(forHTTPHeaderField: "Referer") == "https://weibo.com/" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+        }
+        let payload: String
+        switch (url.path, url.query) {
+        case ("/ajax/message/cmt", nil):
+            payload = #"{"ok":1,"data":{"next_cursor":7000,"comments":[{"idstr":"7001","text":"新回复","user":{"id":2},"reply_comment":{"text":"原评论"},"status":{"idstr":"5000"}}]}}"#
+        case ("/ajax/message/cmt", "max_id=7000"):
+            payload = #"{"ok":0,"msg":"还没有收到评论"}"#
+        case ("/ajax/statuses/mentions", nil):
+            payload = #"{"ok":1,"data":{"statuses":[{"idstr":"5001","text":"微博中提到了你"}]}}"#
+        case ("/ajax/comments/mentions", nil):
+            payload = #"{"ok":1,"comments":[{"idstr":"7002","text_raw":"提到了你"}]}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class OfflineContract: URLProtocol {

@@ -16,13 +16,19 @@ final class Pager<Item: Identifiable> {
     @ObservationIgnored private var generation = 0
     typealias Fetch = (String?) async throws -> Page<Item>
 
-    func load(first: Bool, fetch: Fetch) async {
+    func load(first: Bool, restore: (() async -> Page<Item>?)? = nil, fetch: Fetch) async {
         guard first || (!loading && cursor != nil) else { return }
         generation += 1
         let stamp = generation, requested = first ? nil : cursor
         loading = true; error = nil; authRequired = false
         defer { if stamp == generation { loading = false } }
         do {
+            if first, !started, items.isEmpty, let restore {
+                let saved = await restore()
+                try Task.checkCancellation()
+                guard stamp == generation else { return }
+                if let saved { items = saved.items.filter { ids.insert($0.id).inserted } }
+            }
             let page = try await fetch(requested)
             try Task.checkCancellation()
             guard stamp == generation else { return }
@@ -43,6 +49,7 @@ final class Pager<Item: Identifiable> {
 struct Library: Codable {
     var saved: [Post] = [], history: [Post] = [], draft = ""
     var readLater: [ReadingEntry] = []
+    var timelineFilters = TimelineFilters()
 
     init(draft: String = "") { self.draft = draft }
     init(from decoder: Decoder) throws {
@@ -50,6 +57,37 @@ struct Library: Codable {
         saved = try data.decode([Post].self, forKey: .saved); history = try data.decode([Post].self, forKey: .history)
         draft = try data.decode(String.self, forKey: .draft)
         readLater = try data.decodeIfPresent([ReadingEntry].self, forKey: .readLater) ?? []
+        timelineFilters = try data.decodeIfPresent(TimelineFilters.self, forKey: .timelineFilters) ?? TimelineFilters()
+    }
+}
+
+struct TimelinePosition: Codable, Equatable {
+    let channel: String, post: Post
+    var feed: Feed? {
+        switch channel {
+        case "recommended": .recommended
+        case "following": .following
+        default: nil
+        }
+    }
+}
+
+struct TimelineFilters: Codable {
+    var posts: [String: String] = [:], authors: [String: String] = [:]
+    var keywords: [String] = []
+
+    func allows(_ post: Post) -> Bool {
+        guard posts[post.id] == nil, authors[post.body.author.id] == nil else { return false }
+        if let quote = post.quote, authors[quote.author.id] != nil { return false }
+        return !keywords.contains { keyword in
+            post.body.text.localizedCaseInsensitiveContains(keyword) || post.quote?.text.localizedCaseInsensitiveContains(keyword) == true
+        }
+    }
+
+    mutating func addKeyword(_ input: String) {
+        let keyword = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty, !keywords.contains(where: { $0.localizedCaseInsensitiveCompare(keyword) == .orderedSame }) else { return }
+        keywords.append(keyword)
     }
 }
 
@@ -182,6 +220,23 @@ final class Client {
 
     func clearHistory() { library.history = []; persist() }
     func saveDraft(_ text: String) { library.draft = text; persist() }
+
+    private var timelinePositionKey: String { "timeline.position." + (uid ?? "guest") }
+
+    func lastTimelinePosition() -> TimelinePosition? {
+        guard let data = defaults.data(forKey: timelinePositionKey) else { return nil }
+        return try? JSONDecoder().decode(TimelinePosition.self, from: data)
+    }
+
+    func rememberTimelinePosition(_ post: Post, in feed: Feed) {
+        guard ready, let channel = feed.cacheKey, let data = try? JSONEncoder().encode(TimelinePosition(channel: channel, post: post)) else { return }
+        defaults.set(data, forKey: timelinePositionKey)
+    }
+
+    func updateTimelineFilters(_ update: (inout TimelineFilters) -> Void) {
+        update(&library.timelineFilters)
+        persist()
+    }
 
     func toggleReading(_ post: Post) {
         if library.readLater.contains(where: { $0.id == post.id }) { library.readLater.removeAll { $0.id == post.id } }

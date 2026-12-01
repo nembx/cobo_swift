@@ -12,8 +12,9 @@ final class UITestTransport: URLProtocol {
 
     @MainActor static func clientForTests() -> Client? {
         guard responses != nil else { return nil }
-        let run = UUID().uuidString, folder = FileManager.default.temporaryDirectory.appendingPathComponent(run)
-        return Client(webStore: .nonPersistent(), defaults: UserDefaults(suiteName: run)!, disk: LibraryDisk(folder: folder.appendingPathComponent("library")), snapshots: FeedCache(folder: folder.appendingPathComponent("feeds"))) {
+        let run = ProcessInfo.processInfo.environment["COBO_UI_STORAGE"].flatMap(UUID.init(uuidString:)) ?? UUID()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(run.uuidString)
+        return Client(webStore: .nonPersistent(), defaults: UserDefaults(suiteName: run.uuidString)!, disk: LibraryDisk(folder: folder.appendingPathComponent("library")), snapshots: FeedCache(folder: folder.appendingPathComponent("feeds"))) {
             let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [UITestTransport.self]
             return WeiboAPI(configuration: config)
         }

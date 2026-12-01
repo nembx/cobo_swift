@@ -75,6 +75,50 @@ struct ChatEntry: Identifiable {
 
 enum CommentOrder: String, CaseIterable { case hot = "热门", time = "最新" }
 
+enum InteractionKind: String, CaseIterable {
+    case comments = "评论与回复"
+    case postMentions = "@微博"
+    case commentMentions = "@评论"
+
+    var path: String {
+        switch self {
+        case .comments: "ajax/message/cmt"
+        case .postMentions: "ajax/statuses/mentions"
+        case .commentMentions: "ajax/comments/mentions"
+        }
+    }
+}
+
+struct Interaction: Identifiable {
+    let id: String, author: Author, date: WeiboTime
+    let action: String, text: String, runs: [Markup.Run]?
+    let replyText: String?, post: Post?
+
+    init?(_ json: JSONObject, kind: InteractionKind) {
+        guard let id = json.string("idstr").nonempty ?? json.string("id").nonempty else { return nil }
+        self.id = id
+        author = Author(json.object("user"))
+        date = WeiboTime(json.string("created_at"))
+        if kind == .postMentions {
+            guard let status = Post(json) else { return nil }
+            post = status
+            text = status.body.text
+            runs = status.body.runs
+            action = "在微博中提到了你"
+            replyText = nil
+        } else {
+            let html = json.string("text").nonempty ?? json.string("text_raw")
+            text = Markup.text(html)
+            runs = Markup.runs(html)
+            let reply = (json["reply_comment"] as? JSONObject) ?? (json["reply"] as? JSONObject)
+            replyText = reply.flatMap { Markup.text($0.string("text").nonempty ?? $0.string("text_raw")).nonempty }
+            post = Post(json.object("status")) ?? reply.flatMap { Post($0.object("status")) }
+            if kind == .commentMentions { action = "在评论中提到了你" }
+            else { action = reply == nil ? "评论了你的微博" : "回复了你的评论" }
+        }
+    }
+}
+
 actor WeiboAPI {
     private let session: URLSession
     private let cookieStore: HTTPCookieStorage?
@@ -289,6 +333,21 @@ actor WeiboAPI {
         let number = Int(cursor ?? "1") ?? 1
         let values = try await request("message/msglist", query: ["page": String(number)]).objects("data").compactMap(Conversation.init)
         return Page(items: values, next: values.isEmpty ? nil : String(number + 1))
+    }
+
+    func interactions(_ kind: InteractionKind, cursor: String?) async throws -> Page<Interaction> {
+        let query = cursor.map { ["max_id": $0] } ?? [:]
+        let response: JSONObject
+        do {
+            response = try await request(kind.path, query: query, desktop: true)
+        } catch ServiceError.rejected(let reason) where reason.contains("还没有") {
+            return Page(items: [], next: nil)
+        }
+        let data = response["data"] as? JSONObject ?? response
+        let listKey = kind == .postMentions ? "statuses" : "comments"
+        let items = data.objects(listKey).compactMap { Interaction($0, kind: kind) }
+        let next = data.string("next_cursor").nonempty ?? data.string("max_id")
+        return Page(items: items, next: !items.isEmpty && next != cursor ? next.cursor : nil)
     }
 
     func chat(_ conversation: Conversation, cursor: String?) async throws -> Page<ChatEntry> {

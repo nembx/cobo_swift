@@ -40,6 +40,7 @@ struct AccountScreen: View {
                 Picker(selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") } label: { hubRow("外观", "circle.lefthalf.filled", .purple) }
                 Picker(selection: $textSize) { ForEach(AppTextSize.allCases, id: \.self) { Text($0.label).tag($0) } } label: { hubRow("应用字号", "textformat.size", .teal) }
                 NavigationLink { DockSettings() } label: { hubRow("自定义底栏", "slider.horizontal.3", .blue) }
+                NavigationLink { TimelineFilterSettings() } label: { hubRow("信息流屏蔽", "eye.slash", .orange) }
             }
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
@@ -58,6 +59,52 @@ struct AccountScreen: View {
             Text(title).foregroundStyle(.primary)
             if let value { Spacer(); Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
         }.padding(.vertical, 2).contentShape(Rectangle())
+    }
+}
+
+private struct TimelineFilterSettings: View {
+    @Environment(Client.self) private var client
+    @State private var keyword = ""
+
+    var body: some View {
+        let filters = client.library.timelineFilters
+        List {
+            Section("关键词") {
+                HStack {
+                    TextField("添加关键词", text: $keyword).submitLabel(.done).onSubmit(addKeyword)
+                    Button("添加", action: addKeyword).disabled(keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ForEach(filters.keywords, id: \.self) { word in
+                    ruleRow(word) { client.updateTimelineFilters { $0.keywords.removeAll { $0 == word } } }
+                }
+            }
+            Section("已屏蔽作者") {
+                if filters.authors.isEmpty { Text("暂无屏蔽作者").foregroundStyle(.secondary) }
+                ForEach(filters.authors.keys.sorted(), id: \.self) { id in
+                    ruleRow(filters.authors[id] ?? id) { client.updateTimelineFilters { $0.authors.removeValue(forKey: id) } }
+                }
+            }
+            Section("已隐藏微博") {
+                if filters.posts.isEmpty { Text("暂无隐藏微博").foregroundStyle(.secondary) }
+                ForEach(filters.posts.keys.sorted(), id: \.self) { id in
+                    ruleRow(filters.posts[id] ?? id) { client.updateTimelineFilters { $0.posts.removeValue(forKey: id) } }
+                }
+            }
+        }.navigationTitle("信息流屏蔽").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func ruleRow(_ title: String, remove: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title).lineLimit(2)
+            Spacer()
+            Button("移除", role: .destructive, action: remove).buttonStyle(.borderless)
+                .accessibilityLabel("移除规则：" + title)
+        }
+    }
+
+    private func addKeyword() {
+        client.updateTimelineFilters { $0.addKeyword(keyword) }
+        keyword = ""
     }
 }
 
@@ -80,7 +127,10 @@ struct InboxScreen: View {
     var body: some View {
         Group {
             if client.signedIn {
-                PagedList(empty: "暂时没有私信", fetch: { try await client.api.inbox($0) }) { EmptyView() } row: { item in
+                PagedList(empty: "暂时没有私信", fetch: { try await client.api.inbox($0) }) {
+                    NavigationLink(value: Route.interactions) { Label("互动消息", systemImage: "bell") }
+                        .accessibilityIdentifier("inbox-interactions")
+                } row: { item in
                     NavigationLink(value: Route.chat(item)) {
                         HStack(spacing: 12) {
                             MessageAvatar(url: item.avatar, group: item.isGroup)
@@ -90,6 +140,35 @@ struct InboxScreen: View {
                 }
             } else { LoginPrompt(title: "登录后查看消息", symbol: "bubble.left.and.bubble.right").frame(maxWidth: .infinity, maxHeight: .infinity).background(CoboDesign.canvas) }
         }.navigationTitle("消息")
+    }
+}
+
+struct InteractionsScreen: View {
+    @Environment(Client.self) private var client
+    @State private var kind = InteractionKind.comments
+
+    var body: some View {
+        let selected = kind
+        VStack(spacing: 0) {
+            Picker("互动类型", selection: $kind) {
+                ForEach(InteractionKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
+            PagedList(empty: "暂无\(selected.rawValue)消息", fetch: { try await client.api.interactions(selected, cursor: $0) }) {
+                EmptyView()
+            } row: { item in
+                VStack(alignment: .leading, spacing: 8) {
+                    AuthorLine(author: item.author, timestamp: item.date, subtitle: item.action)
+                    if !item.text.isEmpty { WeiboText(text: item.text, runs: item.runs) }
+                    if let reply = item.replyText {
+                        Text(reply).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    if let post = item.post {
+                        NavigationLink(value: Route.post(post)) { Label("查看原微博", systemImage: "text.bubble") }
+                            .buttonStyle(.borderless)
+                    }
+                }.coboReadingCard()
+            }.id(selected)
+        }.background(CoboDesign.canvas).navigationTitle("互动消息").navigationBarTitleDisplayMode(.inline)
     }
 }
 
