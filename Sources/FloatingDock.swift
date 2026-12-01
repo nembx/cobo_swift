@@ -117,23 +117,47 @@ private struct FloatingDock: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var surfaces
 
-    private let rowHeight: CGFloat = 56
+    private let buttonDiameter: CGFloat = 56
     private let compactDiameter: CGFloat = 50
+    private let minimumTabHeight: CGFloat = 64
+    private let spacing: CGFloat = 8
     private var settle: Animation? { reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18) }
 
     var body: some View {
         glassContainer { controls }
             .padding(.horizontal, 12)
-            .padding(.top, 4)
+            .padding(.vertical, 4)
             .animation(settle, value: compact)
     }
 
     private var controls: some View {
         let items = DockItem.ordered(order)
-        return HStack(spacing: 8) {
+        let pinned = DockShortcut(rawValue: shortcut)
+        return NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .frame(minHeight: minimumTabHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            .opacity(compact ? 0 : 1)
+            .background {
+                if !compact {
+                    surface(.navigation, interactive: false) { Color.clear }
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
+            .padding(.trailing, buttonDiameter + spacing)
+            .allowsHitTesting(!compact)
+            .accessibilityHidden(compact)
+            .overlay { sideButtons(pinned: pinned, trailing: items.last) }
+            .frame(maxWidth: 396)
+    }
+
+    private func sideButtons(pinned: DockShortcut?, trailing: DockItem?) -> some View {
+        HStack(spacing: 0) {
             if compact {
                 Button(action: expand) {
-                    surface(.navigation, interactive: true) {
+                    surface(.navigation) {
                         Image(systemName: selection.icon).symbolVariant(.fill).font(.title3.weight(.semibold)).foregroundStyle(.blue)
                             .frame(width: compactDiameter, height: compactDiameter).contentShape(Circle())
                     }
@@ -141,31 +165,28 @@ private struct FloatingDock: View {
                     .accessibilityHint("在当前阅读位置展开导航按钮")
                 Spacer(minLength: 0)
                 Button(action: scrollToTop) {
-                    surface(.trailing, interactive: true) { circleIcon("arrow.up.to.line", diameter: compactDiameter) }
+                    surface(.trailing) { circleIcon("arrow.up.to.line", diameter: compactDiameter) }
                 }.buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
             } else {
-                if let pinned = DockShortcut(rawValue: shortcut) {
+                if let pinned {
                     Menu {
                         ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
                     } label: {
-                        surface(.shortcut, interactive: true) { circleIcon(pinned.icon, diameter: rowHeight) }
+                        surface(.shortcut) { circleIcon(pinned.icon, diameter: buttonDiameter) }
                     } primaryAction: { shortcutAction(pinned) }
                     .buttonStyle(.plain).accessibilityLabel(pinned.title).accessibilityIdentifier("dock-shortcut")
                     .accessibilityHint("长按显示更多快捷操作")
                 }
-                surface(.navigation) {
-                    NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
-                        .frame(maxWidth: .infinity).frame(height: rowHeight)
-                }
-                if let item = items.last {
+                Spacer(minLength: 0)
+                if let item = trailing {
                     destination(item) {
-                        surface(.trailing, interactive: true) {
-                            circleIcon(item.icon, selected: item == selection, diameter: rowHeight)
+                        surface(.trailing) {
+                            circleIcon(item.icon, selected: item == selection, diameter: buttonDiameter)
                         }
                     }
                 }
             }
-        }.frame(maxWidth: 396).frame(height: rowHeight)
+        }
     }
 
     @ViewBuilder private func glassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -180,7 +201,7 @@ private struct FloatingDock: View {
         #endif
     }
 
-    @ViewBuilder private func surface<Content: View>(_ id: Surface, interactive: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+    @ViewBuilder private func surface<Content: View>(_ id: Surface, interactive: Bool = true, @ViewBuilder content: () -> Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *), !reduceTransparency {
             content().glassEffect(.regular.interactive(interactive && !reduceMotion), in: Capsule())
@@ -261,7 +282,8 @@ private struct NativeTabStrip: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? {
-        guard let width = proposal.width, let height = proposal.height else { return nil }
+        guard let width = proposal.width else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         return CGSize(width: width, height: height)
     }
 
