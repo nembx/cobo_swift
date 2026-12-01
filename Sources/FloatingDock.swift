@@ -85,7 +85,7 @@ struct CoboTabShell: View {
         if item == .feed {
             let now = ContinuousClock.now
             if let deadline = feedTapDeadline, now < deadline { refreshFeed(); return }
-            feedTapDeadline = now.advanced(by: .milliseconds(350))
+            feedTapDeadline = now.advanced(by: .milliseconds(550))
         } else { feedTapDeadline = nil }
         if item == .publish {
             if client.signedIn { compose = true } else { client.loginSheet = true }
