@@ -115,7 +115,6 @@ private struct FloatingDock: View {
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var expandedHeight: CGFloat = 0
     @Namespace private var surfaces
 
     private let buttonDiameter: CGFloat = 56
@@ -136,21 +135,25 @@ private struct FloatingDock: View {
         let pinned = DockShortcut(rawValue: shortcut)
         ZStack {
             if compact {
-                Color.clear.frame(height: max(minimumTabHeight, expandedHeight))
+                Color.clear.frame(height: minimumTabHeight)
                     .allowsHitTesting(false)
             } else {
-                NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
+                ZStack {
+                    // Keep the backing as a plain capsule. Applying a glass effect around
+                    // the UIKit representable can composite above the tab bar on iOS 26+,
+                    // washing out its labels and symbols.
+                    Capsule()
+                        .fill(Color(uiColor: .systemBackground).opacity(0.94))
+                        .overlay { Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 1) }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .frame(minHeight: minimumTabHeight)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { expandedHeight = $0 }
-                    .background {
-                        surface(.navigation, interactive: false) { Color.clear }
-                            .allowsHitTesting(false)
-                    }
-                    .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
-                    .padding(.trailing, buttonDiameter + spacing)
+                    .frame(height: minimumTabHeight)
+                    .allowsHitTesting(false)
+                    NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: minimumTabHeight)
+                }
+                .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
+                .padding(.trailing, buttonDiameter + spacing)
             }
         }
         .overlay { sideButtons(pinned: pinned, trailing: items.last) }
@@ -210,7 +213,11 @@ private struct FloatingDock: View {
         if #available(iOS 26, *), !reduceTransparency {
             content().glassEffect(.regular.interactive(interactive && !reduceMotion), in: Capsule())
                 .glassEffectID(id, in: surfaces)
-                .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
+                // The native tab bar is recreated when its order changes. A matched
+                // geometry transition against that UIKit view can leave a stale lens over
+                // the bar, so keep the navigation surface static while retaining transitions
+                // for the two circular controls.
+                .glassEffectTransition(reduceMotion || id == .navigation ? .identity : .matchedGeometry)
         } else {
             materialSurface(id, content: content)
         }
@@ -253,6 +260,7 @@ private struct NativeTabStrip: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITabBar {
         let bar = UITabBar()
+        bar.isTranslucent = true
         let appearance = UITabBarAppearance()
         appearance.configureWithTransparentBackground()
         bar.standardAppearance = appearance
