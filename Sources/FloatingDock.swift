@@ -115,6 +115,7 @@ private struct FloatingDock: View {
     @AppStorage("dock.shortcut") private var shortcut = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var expandedHeight: CGFloat = 0
     @Namespace private var surfaces
 
     private let buttonDiameter: CGFloat = 56
@@ -130,27 +131,30 @@ private struct FloatingDock: View {
             .animation(settle, value: compact)
     }
 
-    private var controls: some View {
+    @ViewBuilder private var controls: some View {
         let items = DockItem.ordered(order)
         let pinned = DockShortcut(rawValue: shortcut)
-        return NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .frame(minHeight: minimumTabHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            .opacity(compact ? 0 : 1)
-            .background {
-                if !compact {
-                    surface(.navigation, interactive: false) { Color.clear }
-                        .allowsHitTesting(false)
-                }
+        ZStack {
+            if compact {
+                Color.clear.frame(height: max(minimumTabHeight, expandedHeight))
+                    .allowsHitTesting(false)
+            } else {
+                NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: minimumTabHeight)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { expandedHeight = $0 }
+                    .background {
+                        surface(.navigation, interactive: false) { Color.clear }
+                            .allowsHitTesting(false)
+                    }
+                    .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
+                    .padding(.trailing, buttonDiameter + spacing)
             }
-            .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
-            .padding(.trailing, buttonDiameter + spacing)
-            .allowsHitTesting(!compact)
-            .accessibilityHidden(compact)
-            .overlay { sideButtons(pinned: pinned, trailing: items.last) }
-            .frame(maxWidth: 396)
+        }
+        .overlay { sideButtons(pinned: pinned, trailing: items.last) }
+        .frame(maxWidth: 396)
     }
 
     private func sideButtons(pinned: DockShortcut?, trailing: DockItem?) -> some View {
