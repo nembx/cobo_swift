@@ -176,13 +176,12 @@ private struct FloatingDock: View {
                 }.buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityIdentifier("dock-top")
             } else {
                 if let pinned {
-                    Menu {
-                        ForEach(DockShortcut.allCases) { action in Button(action.title, systemImage: action.icon) { shortcutAction(action) } }
+                    Button {
+                        shortcutAction(pinned)
                     } label: {
                         surface(.shortcut) { circleIcon(pinned.icon, diameter: buttonDiameter) }
-                    } primaryAction: { shortcutAction(pinned) }
+                    }
                     .buttonStyle(.plain).accessibilityLabel(pinned.title).accessibilityIdentifier("dock-shortcut")
-                    .accessibilityHint("长按显示更多快捷操作")
                 }
                 Spacer(minLength: 0)
                 if let item = trailing {

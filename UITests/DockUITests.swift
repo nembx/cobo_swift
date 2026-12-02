@@ -115,8 +115,12 @@ final class DockUITests: XCTestCase {
         XCTAssertLessThan(publish.frame.midX, profile.frame.midX); XCTAssertLessThan(feed.frame.midX, messages.frame.midX)
         let image = XCTAttachment(screenshot: app.screenshot()); image.name = "COBO 夜间自定义底栏"; image.lifetime = .keepAlways; add(image)
         messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
-        app.buttons["dock-shortcut"].tap(); XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
-        app.buttons["dock-shortcut"].press(forDuration: 1)
-        app.buttons["本地收藏"].tap(); XCTAssertTrue(app.navigationBars["本地收藏"].waitForExistence(timeout: 5))
+        app.buttons["dock-shortcut"].tap()
+        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        let savedApp = try launch(shortcut: "saved")
+        savedApp.buttons["dock-shortcut"].tap()
+        XCTAssertTrue(savedApp.navigationBars["本地收藏"].waitForExistence(timeout: 5))
     }
 }
