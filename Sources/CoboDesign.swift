@@ -48,9 +48,11 @@ extension View {
     func coboGlass(in outline: some InsettableShape, interactive: Bool = false) -> some View { modifier(FloatingSurface(outline: outline, interactive: interactive)) }
 
     func coboReadingCard() -> some View {
-        padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(CoboDesign.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        let outline = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(CoboDesign.surface, in: outline)
+            .overlay { outline.strokeBorder(.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas)
     }
 }

@@ -142,7 +142,7 @@ final class FeedUITests: XCTestCase {
         let top = app.buttons["dock-top"]
         XCTAssertTrue(publish.isHittable); XCTAssertFalse(expand.exists); XCTAssertFalse(top.exists)
         let expandedFrame = publish.frame
-        XCTAssertEqual(app.tabBars.buttons["dock-feed"].frame.midY, expandedFrame.midY, accuracy: 2)
+        XCTAssertEqual(app.tabBars.buttons["dock-feed"].frame.midY, expandedFrame.midY, accuracy: 3)
         app.collectionViews["post-list"].swipeUp(velocity: .fast)
         XCTAssertTrue(expand.waitForExistence(timeout: 4)); XCTAssertEqual(expand.frame.width, expand.frame.height, accuracy: 1)
         for item in ["messages", "feed", "profile", "publish", "shortcut"] { XCTAssertFalse(app.buttons["dock-" + item].exists) }

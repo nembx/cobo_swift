@@ -95,7 +95,7 @@ struct DetailScreen: View {
                 } label: { HStack(spacing: 4) { Text(order.rawValue); Image(systemName: "chevron.down").font(.caption2) }.font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44) }
                 .accessibilityLabel("评论排序").accessibilityValue(order.rawValue)
             }
-        }.buttonStyle(.plain).listRowBackground(CoboDesign.surface).listRowSeparator(.visible, edges: .bottom)
+        }.buttonStyle(.plain).listRowBackground(CoboDesign.canvas).listRowSeparator(.hidden)
     }
 
     private var actionBar: some View {

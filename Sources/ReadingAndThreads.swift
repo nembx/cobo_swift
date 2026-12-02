@@ -88,10 +88,7 @@ struct CommentLine: View {
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
             }
-        }.buttonStyle(.plain)
-            .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }
-            .listRowSeparator(.hidden, edges: .top)
-            .coboReadingCard()
+        }.buttonStyle(.plain).coboReadingCard()
     }
 
     private func openAuthor() { if !comment.author.id.isEmpty { navigate(.author(comment.author)) } }
