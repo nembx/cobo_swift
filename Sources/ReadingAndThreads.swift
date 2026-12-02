@@ -88,9 +88,10 @@ struct CommentLine: View {
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
             }
-        }.buttonStyle(.plain).padding(.vertical, 12)
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)).listRowBackground(CoboDesign.surface)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }.listRowSeparator(.hidden, edges: .top)
+        }.buttonStyle(.plain)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 44 }
+            .listRowSeparator(.hidden, edges: .top)
+            .coboReadingCard()
     }
 
     private func openAuthor() { if !comment.author.id.isEmpty { navigate(.author(comment.author)) } }

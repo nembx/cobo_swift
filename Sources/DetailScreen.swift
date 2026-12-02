@@ -51,7 +51,7 @@ struct DetailScreen: View {
             } else {
                 PagedRows(pager: reposts, empty: "还没有转发", fetch: fetchReposts) { PostRow(original: $0) }
             }
-        }.listStyle(.plain).scrollContentBackground(.hidden).background(activity == .comments ? CoboDesign.surface : CoboDesign.canvas)
+        }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .refreshable { await loadActivity() }
         .task(id: activity == .comments ? ObjectIdentifier(comments) : ObjectIdentifier(reposts)) {
