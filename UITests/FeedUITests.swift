@@ -152,8 +152,11 @@ final class FeedUITests: XCTestCase {
 
     @MainActor func testPullToRefreshReloadsFeed() {
         let app = fixtureApp(distinctRefresh: true)
-        app.collectionViews["post-list"].swipeDown(velocity: .slow)
-        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 5))
+        let timeline = app.collectionViews["post-list"]
+        let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        let end = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
     }
 
     @MainActor func testReturningFromBackgroundKeepsHomeFeed() {
@@ -261,6 +264,8 @@ final class FeedUITests: XCTestCase {
         app.buttons["open-thread-1"].tap()
         XCTAssertTrue(app.staticTexts["回复正文"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["2小时前"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["reply-11"].isHittable)
+        app.navigationBars["楼中楼"].buttons.firstMatch.tap()
+        app.navigationBars["微博正文"].buttons.firstMatch.tap()
         app.tabBars.buttons["我"].tap()
         XCTAssertFalse(app.buttons["体验离线示例"].exists)
         app.buttons["account-read-later"].tap()

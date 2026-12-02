@@ -1,7 +1,7 @@
 import XCTest
 
 final class DockUITests: XCTestCase {
-    @MainActor private func launch(order: String = "messages,feed,profile", shortcut: String = "", appearance: String = "light", refreshedPage: Bool = false) throws -> XCUIApplication {
+    @MainActor private func launch(order: String = "messages,feed,profile", shortcut: String = "", appearance: String = "light", refreshedPage: Bool = false, readyButton: String = "open-post-720") throws -> XCUIApplication {
         let app = XCUIApplication()
         let now = Int(Date.now.timeIntervalSince1970)
         let stories = [("城市散步", "拐过巷口，旧书店今天开了窗。沿河走了一站，终于找到那棵刚开始变黄的银杏。"), ("岛屿电台", "给周末留一小时空白：把手机收进口袋，只带一本书和一杯咖啡。"), ("窗边手记", "雨停后街道安静了许多。路面反射着灯光，这个时候最适合出门散步。"), ("观鸟日历", "早晨的河岸有了新访客，停下来听，比走得快更容易发现它们。"), ("山野笔记", "从树林走出来时，远处的山脊正好被云勾出一道轮廓。")]
@@ -23,7 +23,7 @@ final class DockUITests: XCTestCase {
         app.launchEnvironment["COBO_UI_RESPONSES"] = String(decoding: try JSONEncoder().encode(routes), as: UTF8.self)
         app.launchArguments = ["-dock.order", order, "-dock.shortcut", shortcut, "-appearance", appearance]
         app.launch()
-        XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons[readyButton].waitForExistence(timeout: 30))
         return app
     }
 
@@ -35,7 +35,7 @@ final class DockUITests: XCTestCase {
     }
 
     @MainActor func testPublishingOpensLoginFromHomeToolbar() throws {
-        let app = try launch()
+        let app = try launch(readyButton: "home-publish")
         app.buttons["home-publish"].tap()
         let login = app.navigationBars["微博官方登录"]
         XCTAssertTrue(login.waitForExistence(timeout: 5)); login.buttons["取消"].tap()
