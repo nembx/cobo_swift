@@ -1,15 +1,12 @@
 import SwiftUI
 
-private enum TimelineAnchor: Sendable { case top, viewport }
+private enum TimelineAnchor: Sendable { case viewport }
 
 struct HomeScreen: View {
-    @Binding var refresh: UUID?
-    @Binding var scrolled: Bool
-    let topRequest: Int
-    let onBrowse: () -> Void
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var feed = Feed.recommended
+    @State private var compose = false
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
@@ -18,25 +15,20 @@ struct HomeScreen: View {
 
     var body: some View {
         let channel = feed
-        let position = Binding(get: { scrolled }, set: { if feed == channel { scrolled = $0 } })
-        let timeline = FeedScreen(feed: channel, refresh: $refresh, homeScrolled: position, topRequest: topRequest, resume: $resumeRequest, onReading: { post in
+        let timeline = FeedScreen(feed: channel, resume: $resumeRequest, onReading: { post in
             guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
             lastRecordedID = post.id
             client.rememberTimelinePosition(post, in: channel)
         }).id(channel).environment(\.defaultMinListRowHeight, 1)
         Group {
             if #available(iOS 18, *) {
-                timeline.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 88 } action: { _, away in position.wrappedValue = away }
-                    .onScrollPhaseChange { _, phase in
-                        if phase == .interacting { browsedChannel = channel; onBrowse() }
-                    }
+                timeline.onScrollPhaseChange { _, phase in
+                    if phase == .interacting { browsedChannel = channel }
+                }
             } else {
                 timeline.simultaneousGesture(DragGesture(minimumDistance: 16)
                     .onChanged { value in
                         if abs(value.translation.height) > abs(value.translation.width), browsedChannel != channel { browsedChannel = channel }
-                    }
-                    .onEnded { value in
-                        if abs(value.translation.height) > abs(value.translation.width) { onBrowse() }
                     })
             }
         }
@@ -46,10 +38,9 @@ struct HomeScreen: View {
             offeredPosition = client.lastTimelinePosition()
         }
         .onChange(of: feed) {
-            refresh = nil; scrolled = false; browsedChannel = nil; lastRecordedID = nil
+            browsedChannel = nil; lastRecordedID = nil
             if resumeRequest?.feed != feed { resumeRequest = nil }
         }
-        .onChange(of: topRequest) { browsedChannel = nil }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
@@ -69,8 +60,14 @@ struct HomeScreen: View {
                 if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
                 else { channels.pickerStyle(.segmented).frame(width: 192) }
             }
-            ToolbarItem(placement: .primaryAction) { NavigationLink(value: Route.discover) { Label("搜索与发现", systemImage: "magnifyingglass") } }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink(value: Route.discover) { Label("搜索与发现", systemImage: "magnifyingglass") }
+                Button("发微博", systemImage: "plus") {
+                    if client.signedIn { compose = true } else { client.loginSheet = true }
+                }.accessibilityIdentifier("home-publish")
+            }
         }
+        .sheet(isPresented: $compose) { Composer(action: .publish) }
     }
 
     private var channels: some View {
@@ -80,9 +77,6 @@ struct HomeScreen: View {
 
 struct FeedScreen: View {
     let feed: Feed
-    var refresh: Binding<UUID?> = .constant(nil)
-    var homeScrolled: Binding<Bool>?
-    var topRequest = 0
     var resume: Binding<TimelinePosition?> = .constant(nil)
     var onReading: ((Post) -> Void)?
     @State private var profile: ProfileInfo?
@@ -91,16 +85,12 @@ struct FeedScreen: View {
     @State private var resuming = false
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
             ScrollViewReader { proxy in
                 timeline
-                    .onChange(of: topRequest) {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { proxy.scrollTo(TimelineAnchor.top, anchor: .top) }
-                    }
                     .onChange(of: resumeJump) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
                     }
@@ -136,15 +126,10 @@ struct FeedScreen: View {
     }
 
     private var timeline: some View {
-        let filters = homeScrolled.map { _ in client.library.timelineFilters }
-        return PagedList(empty: "没有找到微博", refresh: refresh, restore: { await client.cachedFeed(feed) },
+        let filters = onReading.map { _ in client.library.timelineFilters }
+        return PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
                          isVisible: filters.map { $0.allows }, pager: pager, fetch: { try await client.timeline(feed, cursor: $0) }) {
-            if let homeScrolled {
-                let anchor = Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
-                if #available(iOS 18, *) { anchor }
-                else { anchor.onAppear { homeScrolled.wrappedValue = false }.onDisappear { homeScrolled.wrappedValue = true } }
-            } else if case .user(let author) = feed {
+            if case .user(let author) = feed {
                 ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }

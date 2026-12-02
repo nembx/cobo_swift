@@ -87,7 +87,7 @@ final class FeedUITests: XCTestCase {
     @MainActor func testPublicLoginMethodSwitchWithoutSendingSMS() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["COBO_LIVE_LOGIN_PAGE"] == "1", "仅在显式检查微博公开登录页时联网")
         let app = fixtureApp()
-        app.buttons["dock-profile"].tap()
+        app.tabBars.buttons["我"].tap()
         app.buttons["登录微博"].tap()
         let page = app.webViews.firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 10))
@@ -111,7 +111,7 @@ final class FeedUITests: XCTestCase {
         app.buttons["open-post-1000"].tap()
         XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5))
         let actions = ["转发微博", "写评论", "本地收藏", "点赞"].map { app.buttons[$0] }
-        XCTAssertTrue(actions.allSatisfy(\.isHittable)); XCTAssertFalse(app.buttons["dock-profile"].exists)
+        XCTAssertTrue(actions.allSatisfy(\.isHittable)); XCTAssertFalse(app.tabBars.buttons["我"].isHittable)
         for (left, right) in zip(actions, actions.dropFirst()) {
             XCTAssertLessThan(left.frame.midX, right.frame.midX); XCTAssertEqual(left.frame.midY, right.frame.midY, accuracy: 2)
         }
@@ -121,7 +121,7 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["gallery-count"].firstMatch.waitForExistence(timeout: 3))
         app.buttons["关闭"].tap()
         app.navigationBars["微博正文"].buttons.firstMatch.tap()
-        app.buttons["dock-profile"].tap()
+        app.tabBars.buttons["我"].tap()
         app.buttons["account-saved"].tap()
         XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 3))
     }
@@ -137,31 +137,22 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["评论正文"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testHomeDockCompactsAndReturnsToTopWithoutChangingChannels() {
-        let app = fixtureApp(distinctRefresh: true), expand = app.buttons["dock-expand"], publish = app.buttons["dock-publish"]
-        let top = app.buttons["dock-top"]
-        XCTAssertTrue(publish.isHittable); XCTAssertFalse(expand.exists); XCTAssertFalse(top.exists)
-        let expandedFrame = publish.frame
-        XCTAssertEqual(app.tabBars.buttons["dock-feed"].frame.midY, expandedFrame.midY, accuracy: 3)
-        app.collectionViews["post-list"].swipeUp(velocity: .fast)
-        XCTAssertTrue(expand.waitForExistence(timeout: 4)); XCTAssertEqual(expand.frame.width, expand.frame.height, accuracy: 1)
-        for item in ["messages", "feed", "profile", "publish", "shortcut"] { XCTAssertFalse(app.buttons["dock-" + item].exists) }
-        XCTAssertTrue(top.isHittable); XCTAssertLessThan(expand.frame.maxX, app.frame.midX); XCTAssertGreaterThan(top.frame.minX, app.frame.midX)
-        XCTAssertEqual(expand.frame.midY, expandedFrame.midY, accuracy: 2)
-        XCTAssertEqual(top.frame.midY, expandedFrame.midY, accuracy: 2)
-        XCTAssertEqual(top.frame.maxX, expandedFrame.maxX, accuracy: 2)
-        let compact = XCTAttachment(screenshot: app.screenshot()); compact.name = "收起后的底栏"; compact.lifetime = .keepAlways; add(compact)
-        expand.tap(); XCTAssertTrue(publish.waitForExistence(timeout: 4)); XCTAssertFalse(app.buttons["open-post-1000"].isHittable)
-        app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].tap(); XCTAssertTrue(expand.waitForExistence(timeout: 4))
-        top.tap(); XCTAssertTrue(expand.waitForNonExistence(timeout: 5)); XCTAssertFalse(top.exists)
-        XCTAssertTrue(app.buttons["open-post-1000"].isHittable); XCTAssertTrue(app.buttons["推荐"].isSelected)
-        XCTAssertTrue(publish.isHittable)
+    @MainActor func testHomeTabRemainsSelectedWhenScrolling() {
+        let app = fixtureApp(distinctRefresh: true)
+        let feed = app.tabBars.buttons["微博"], timeline = app.collectionViews["post-list"]
+        XCTAssertTrue(feed.isSelected)
+        timeline.swipeUp(velocity: .fast)
+        XCTAssertFalse(app.buttons["open-post-1000"].isHittable)
+        let scrolled = XCTAttachment(screenshot: app.screenshot()); scrolled.name = "滚动时的系统标签栏"; scrolled.lifetime = .keepAlways; add(scrolled)
+        timeline.swipeDown(velocity: .slow)
+        XCTAssertTrue(feed.isSelected)
+        XCTAssertTrue(app.buttons["推荐"].isSelected)
+        XCTAssertFalse(app.buttons["open-post-900"].exists)
     }
 
-    @MainActor func testDoubleTapReturnsToScrolledFeedAndRefreshes() {
+    @MainActor func testPullToRefreshReloadsFeed() {
         let app = fixtureApp(distinctRefresh: true)
-        app.collectionViews["post-list"].swipeUp(velocity: .fast)
-        app.buttons["dock-expand"].tap(); app.buttons["dock-messages"].tap(); app.buttons["dock-feed"].doubleTap()
+        app.collectionViews["post-list"].swipeDown(velocity: .slow)
         XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 5))
     }
 
@@ -176,7 +167,6 @@ final class FeedUITests: XCTestCase {
     @MainActor func testColdLaunchCanResumeScrollingFromSavedPost() {
         let app = fixtureApp(storage: UUID()), firstPost = app.buttons["open-post-1000"]
         app.collectionViews["post-list"].swipeUp(velocity: .fast)
-        XCTAssertTrue(app.buttons["dock-expand"].waitForExistence(timeout: 5))
         XCTAssertFalse(firstPost.isHittable)
         app.terminate()
         app.launch()
@@ -184,8 +174,8 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(resume.waitForExistence(timeout: 5))
         XCTAssertTrue(firstPost.isHittable)
         resume.tap()
-        XCTAssertTrue(app.buttons["dock-expand"].waitForExistence(timeout: 5))
-        XCTAssertFalse(firstPost.isHittable)
+        let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
+        wait(for: [scrolled], timeout: 5)
     }
 
     @MainActor func testGalleryPagingZoomAndOneHandedDismissal() {
@@ -271,7 +261,7 @@ final class FeedUITests: XCTestCase {
         app.buttons["open-thread-1"].tap()
         XCTAssertTrue(app.staticTexts["回复正文"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["2小时前"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["reply-11"].isHittable)
-        app.buttons["dock-profile"].tap()
+        app.tabBars.buttons["我"].tap()
         XCTAssertFalse(app.buttons["体验离线示例"].exists)
         app.buttons["account-read-later"].tap()
         app.buttons["reading-1000"].tap()

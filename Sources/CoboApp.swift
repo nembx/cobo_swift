@@ -66,7 +66,6 @@ struct NavRoot<Root: View>: View {
 
 struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
-    var refresh: Binding<UUID?> = .constant(nil)
     var restore: (() async -> Page<Item>?)? = nil
     var isVisible: ((Item) -> Bool)?
     @State var pager = Pager<Item>()
@@ -78,17 +77,10 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
             header()
             PagedRows(pager: pager, empty: empty, fetch: fetch, isVisible: isVisible, row: row)
         }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
-        .overlay(alignment: .top) {
-            if refresh.wrappedValue != nil && pager.loading { ProgressView("正在刷新").font(.caption).padding(8).background(.regularMaterial, in: Capsule()).allowsHitTesting(false) }
-        }
         .refreshable { await pager.load(first: true, fetch: fetch) }
-        .task(id: refresh.wrappedValue) {
-            let request = refresh.wrappedValue
-            guard request != nil || !pager.started else { return }
+        .task {
+            guard !pager.started else { return }
             await pager.load(first: true, restore: restore, fetch: fetch)
-            if let request, !Task.isCancelled, refresh.wrappedValue == request {
-                refresh.wrappedValue = nil
-            }
         }
     }
 }

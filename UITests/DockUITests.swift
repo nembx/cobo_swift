@@ -1,7 +1,7 @@
 import XCTest
 
 final class DockUITests: XCTestCase {
-    @MainActor private func launch(order: String = "messages,feed,profile,publish", shortcut: String = "refresh", appearance: String = "light", refreshedPage: Bool = false) throws -> XCUIApplication {
+    @MainActor private func launch(order: String = "messages,feed,profile", shortcut: String = "", appearance: String = "light", refreshedPage: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
         let now = Int(Date.now.timeIntervalSince1970)
         let stories = [("城市散步", "拐过巷口，旧书店今天开了窗。沿河走了一站，终于找到那棵刚开始变黄的银杏。"), ("岛屿电台", "给周末留一小时空白：把手机收进口袋，只带一本书和一杯咖啡。"), ("窗边手记", "雨停后街道安静了许多。路面反射着灯光，这个时候最适合出门散步。"), ("观鸟日历", "早晨的河岸有了新访客，停下来听，比走得快更容易发现它们。"), ("山野笔记", "从树林走出来时，远处的山脊正好被云勾出一道轮廓。")]
@@ -27,46 +27,31 @@ final class DockUITests: XCTestCase {
         return app
     }
 
-    @MainActor func testDoubleTapReloadsFeedInEitherDockPosition() throws {
-        for order in ["messages,feed,profile,publish", "messages,publish,profile,feed"] {
-            let app = try launch(order: order, refreshedPage: true), feed = app.buttons["dock-feed"]
-            feed.tap(); XCTAssertTrue(app.buttons["open-post-720"].exists)
-            app.buttons["dock-profile"].tap(); feed.doubleTap()
-            XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 5)); app.terminate()
-        }
-    }
-
     @MainActor func testSingleTapOpensFeedWithoutRefreshing() throws {
-        let app = try launch(refreshedPage: true), feed = app.buttons["dock-feed"]
-        app.buttons["dock-messages"].tap(); feed.tap()
+        let app = try launch(refreshedPage: true), feed = app.tabBars.buttons["微博"]
+        app.tabBars.buttons["消息"].tap(); feed.tap()
         XCTAssertTrue(feed.isSelected); XCTAssertTrue(app.buttons["open-post-720"].isHittable)
         XCTAssertFalse(app.buttons["open-post-900"].exists)
     }
 
-    @MainActor func testNativeTabBarDragsAcrossReorderedTabsWithoutPublishing() throws {
-        let app = try launch(order: "feed,publish,profile,messages")
-        let tabs = app.tabBars.buttons, feed = tabs["dock-feed"], profile = tabs["dock-profile"]
-        let center = CGVector(dx: 0.5, dy: 0.5)
-        let start = feed.coordinate(withNormalizedOffset: center), end = profile.coordinate(withNormalizedOffset: center)
-        XCTAssertTrue(feed.isSelected)
-        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertTrue(app.navigationBars["我"].waitForExistence(timeout: 5)); XCTAssertTrue(profile.isSelected)
-        XCTAssertFalse(app.navigationBars["微博官方登录"].exists)
-        tabs["dock-publish"].tap()
+    @MainActor func testPublishingOpensLoginFromHomeToolbar() throws {
+        let app = try launch()
+        app.buttons["home-publish"].tap()
         let login = app.navigationBars["微博官方登录"]
         XCTAssertTrue(login.waitForExistence(timeout: 5)); login.buttons["取消"].tap()
-        XCTAssertTrue(login.waitForNonExistence(timeout: 15)); XCTAssertTrue(profile.isSelected)
+        XCTAssertTrue(login.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["微博"].isSelected)
     }
 
     @MainActor func testAppTextSizeResizesFeedAndPersists() throws {
         let app = try launch()
         func select(_ size: String) {
-            app.buttons["dock-profile"].tap()
+            app.tabBars.buttons["我"].tap()
             let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "应用字号")).firstMatch
             if !picker.isHittable { app.swipeUp() }
             picker.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
             let option = app.buttons[size]
-            XCTAssertTrue(option.waitForExistence(timeout: 8)); option.tap(); app.buttons["dock-feed"].tap()
+            XCTAssertTrue(option.waitForExistence(timeout: 8)); option.tap(); app.tabBars.buttons["微博"].tap()
         }
         select("标准"); let normal = app.buttons["open-post-720"].frame.height
         select("特大"); XCTAssertGreaterThan(app.buttons["open-post-720"].frame.height, normal)
@@ -76,11 +61,9 @@ final class DockUITests: XCTestCase {
 
     @MainActor func testDockDestinationsAndIndependentStacks() throws {
         let app = try launch()
-        let messages = app.buttons["dock-messages"], feed = app.buttons["dock-feed"], profile = app.buttons["dock-profile"]
+        let tabs = app.tabBars.buttons, messages = tabs["消息"], feed = tabs["微博"], profile = tabs["我"]
         XCTAssertLessThan(messages.frame.midX, feed.frame.midX); XCTAssertLessThan(feed.frame.midX, profile.frame.midX)
-        let publishCenter = app.buttons["dock-publish"].frame.midY
-        for tab in [messages, feed, profile] { XCTAssertEqual(tab.frame.midY, publishCenter, accuracy: 3) }
-        XCTAssertFalse(app.buttons["dock-shortcut"].exists); XCTAssertFalse(app.buttons["好友圈"].exists)
+        XCTAssertFalse(tabs["发现"].exists); XCTAssertFalse(tabs["本地收藏"].exists); XCTAssertFalse(tabs["好友圈"].exists)
         let recommended = app.buttons["推荐"], following = app.buttons["关注"]
         XCTAssertGreaterThanOrEqual(recommended.frame.width, 78); XCTAssertGreaterThanOrEqual(following.frame.width, 78)
         following.tap(); XCTAssertTrue(app.buttons["登录微博"].waitForExistence(timeout: 4))
@@ -103,21 +86,16 @@ final class DockUITests: XCTestCase {
         app.buttons["自定义底栏"].tap()
         let settings = app.navigationBars["自定义底栏"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        app.buttons["dock-publish"].tap()
-        let login = app.navigationBars["微博官方登录"]
-        XCTAssertTrue(login.waitForExistence(timeout: 10))
-        login.buttons["取消"].tap()
-        XCTAssertTrue(login.waitForNonExistence(timeout: 15))
+        feed.tap(); profile.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
     }
 
     @MainActor func testCustomOrderAndPinnedShortcut() throws {
         let app = try launch(order: "publish,profile,feed,messages", shortcut: "discover", appearance: "dark")
-        let publish = app.buttons["dock-publish"], profile = app.buttons["dock-profile"], feed = app.buttons["dock-feed"], messages = app.buttons["dock-messages"]
-        XCTAssertLessThan(publish.frame.midX, profile.frame.midX); XCTAssertLessThan(feed.frame.midX, messages.frame.midX)
-        let trailingCenter = messages.frame.midY
-        let shortcut = app.buttons["dock-shortcut"]
-        for button in [shortcut, publish, profile, feed] { XCTAssertEqual(button.frame.midY, trailingCenter, accuracy: 3) }
+        let tabs = app.tabBars.buttons, profile = tabs["我"], feed = tabs["微博"], messages = tabs["消息"]
+        let shortcut = tabs["发现"]
+        XCTAssertLessThan(profile.frame.midX, feed.frame.midX); XCTAssertLessThan(feed.frame.midX, messages.frame.midX)
+        XCTAssertLessThan(messages.frame.midX, shortcut.frame.midX)
         let image = XCTAttachment(screenshot: app.screenshot()); image.name = "COBO 夜间自定义底栏"; image.lifetime = .keepAlways; add(image)
         messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
         shortcut.tap()
@@ -125,7 +103,7 @@ final class DockUITests: XCTestCase {
         app.terminate()
 
         let savedApp = try launch(shortcut: "saved")
-        savedApp.buttons["dock-shortcut"].tap()
+        savedApp.tabBars.buttons["本地收藏"].tap()
         XCTAssertTrue(savedApp.navigationBars["本地收藏"].waitForExistence(timeout: 5))
     }
 }

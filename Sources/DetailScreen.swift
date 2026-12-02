@@ -57,7 +57,7 @@ struct DetailScreen: View {
         .task(id: activity == .comments ? ObjectIdentifier(comments) : ObjectIdentifier(reposts)) {
             if !(activity == .comments ? comments.started : reposts.started) { await loadActivity() }
         }
-        .navigationTitle("微博正文").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("微博正文").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("更多操作", systemImage: "ellipsis.circle") {
