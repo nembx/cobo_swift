@@ -78,6 +78,8 @@ final class DockUITests: XCTestCase {
         let app = try launch()
         let messages = app.buttons["dock-messages"], feed = app.buttons["dock-feed"], profile = app.buttons["dock-profile"]
         XCTAssertLessThan(messages.frame.midX, feed.frame.midX); XCTAssertLessThan(feed.frame.midX, profile.frame.midX)
+        let publishCenter = app.buttons["dock-publish"].frame.midY
+        for tab in [messages, feed, profile] { XCTAssertEqual(tab.frame.midY, publishCenter, accuracy: 3) }
         XCTAssertFalse(app.buttons["dock-shortcut"].exists); XCTAssertFalse(app.buttons["好友圈"].exists)
         let recommended = app.buttons["推荐"], following = app.buttons["关注"]
         XCTAssertGreaterThanOrEqual(recommended.frame.width, 78); XCTAssertGreaterThanOrEqual(following.frame.width, 78)
@@ -113,9 +115,12 @@ final class DockUITests: XCTestCase {
         let app = try launch(order: "publish,profile,feed,messages", shortcut: "discover", appearance: "dark")
         let publish = app.buttons["dock-publish"], profile = app.buttons["dock-profile"], feed = app.buttons["dock-feed"], messages = app.buttons["dock-messages"]
         XCTAssertLessThan(publish.frame.midX, profile.frame.midX); XCTAssertLessThan(feed.frame.midX, messages.frame.midX)
+        let trailingCenter = messages.frame.midY
+        let shortcut = app.buttons["dock-shortcut"]
+        for button in [shortcut, publish, profile, feed] { XCTAssertEqual(button.frame.midY, trailingCenter, accuracy: 3) }
         let image = XCTAttachment(screenshot: app.screenshot()); image.name = "COBO 夜间自定义底栏"; image.lifetime = .keepAlways; add(image)
         messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
-        app.buttons["dock-shortcut"].tap()
+        shortcut.tap()
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
         app.terminate()
 

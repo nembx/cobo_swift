@@ -119,9 +119,13 @@ private struct FloatingDock: View {
 
     private let buttonDiameter: CGFloat = 56
     private let compactDiameter: CGFloat = 50
-    private let minimumTabHeight: CGFloat = 64
+    private let dockHeight: CGFloat = 64
     private let spacing: CGFloat = 8
     private var settle: Animation? { reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18) }
+    private var nativeTabContentHeight: CGFloat? {
+        if #available(iOS 26, *) { return 62 }
+        return nil
+    }
 
     var body: some View {
         glassContainer { controls }
@@ -135,27 +139,16 @@ private struct FloatingDock: View {
         let pinned = DockShortcut(rawValue: shortcut)
         ZStack {
             if compact {
-                Color.clear.frame(height: minimumTabHeight)
-                    .allowsHitTesting(false)
+                Color.clear.allowsHitTesting(false)
             } else {
-                ZStack {
-                    // Keep the backing as a plain capsule. Applying a glass effect around
-                    // the UIKit representable can composite above the tab bar on iOS 26+,
-                    // washing out its labels and symbols.
-                    Capsule()
-                        .fill(Color(uiColor: .systemBackground).opacity(0.94))
-                        .overlay { Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 1) }
+                NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
                     .frame(maxWidth: .infinity)
-                    .frame(height: minimumTabHeight)
-                    .allowsHitTesting(false)
-                    NativeTabStrip(items: Array(items.prefix(3)), selection: selection, choose: choose, refresh: refresh)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: minimumTabHeight)
-                }
-                .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
-                .padding(.trailing, buttonDiameter + spacing)
+                    .frame(height: nativeTabContentHeight, alignment: .top)
+                    .padding(.leading, pinned == nil ? 0 : buttonDiameter + spacing)
+                    .padding(.trailing, buttonDiameter + spacing)
             }
         }
+        .frame(height: dockHeight)
         .overlay { sideButtons(pinned: pinned, trailing: items.last) }
         .frame(maxWidth: 396)
     }
