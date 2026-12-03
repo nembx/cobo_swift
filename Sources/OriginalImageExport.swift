@@ -27,7 +27,7 @@ final class OriginalImageExport: Identifiable, Sendable {
         }
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
-            request.addResource(with: .photo, fileURL: file, options: nil)
+            request.addResource(with: .photo, fileURL: self.file, options: nil)
         }
     }
 
