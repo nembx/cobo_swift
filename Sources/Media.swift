@@ -210,7 +210,7 @@ struct MediaGallery: View {
 private struct ImageExportPicker: UIViewControllerRepresentable {
     let item: OriginalImageExport
     let finished: () -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
+    func makeCoordinator() -> Coordinator { Coordinator(item: item, finished: finished) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forExporting: [item.file], asCopy: true)
         picker.delegate = context.coordinator; return picker
@@ -218,8 +218,16 @@ private struct ImageExportPicker: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        // Keep the temporary source alive until the document provider confirms
+        // the export. Clearing the sheet state immediately from the delegate
+        // callback otherwise deallocates OriginalImageExport and removes the
+        // file while some providers are still reading it.
+        let item: OriginalImageExport
         let finished: () -> Void
-        init(finished: @escaping () -> Void) { self.finished = finished }
+        init(item: OriginalImageExport, finished: @escaping () -> Void) {
+            self.item = item
+            self.finished = finished
+        }
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finished() }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finished() }
     }

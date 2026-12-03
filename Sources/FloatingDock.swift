@@ -82,7 +82,11 @@ struct CoboTabShell: View {
                 ForEach(items) { item in
                     Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
                 }
-            }.tabBarMinimizeBehavior(.onScrollDown)
+            // The search drawer on the Discover tab briefly changes the
+            // navigation bar's scroll geometry when it is cancelled. Applying
+            // the minimize behavior there makes the tab bar visibly pop back
+            // in; only the feed needs scroll-driven compaction.
+            }.tabBarMinimizeBehavior(selection == .feed && feedPath.isEmpty ? .onScrollDown : .never)
         } else {
             TabView(selection: $selection) {
                 ForEach(items) { item in
