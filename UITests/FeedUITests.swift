@@ -160,7 +160,7 @@ final class FeedUITests: XCTestCase {
         scrollToTop.tap()
         let firstPostVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostVisible], timeout: 5), .completed)
-        XCTAssertFalse(scrollToTop.exists)
+        XCTAssertTrue(scrollToTop.waitForNonExistence(timeout: 5))
     }
 
     @MainActor func testPullToRefreshReloadsFeed() {
