@@ -70,6 +70,7 @@ final class DockUITests: XCTestCase {
         recommended.tap(); XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 4))
         app.buttons["搜索与发现"].tap()
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.searchFields["搜索微博或话题"].waitForExistence(timeout: 5))
         messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
         feed.tap(); XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
         app.navigationBars["发现"].buttons.firstMatch.tap(); XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 5))

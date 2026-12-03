@@ -113,15 +113,22 @@ struct RemoteImage: View {
 }
 
 struct MediaGallery: View {
+    private enum SaveDestination: Equatable { case photos, files }
+    private struct SaveRequest: Equatable {
+        let index: Int
+        let destination: SaveDestination
+    }
+
     let pictures: [Picture]
     @State var selection: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGFloat = 0
-    @State private var saving: Int?
+    @State private var saving: SaveRequest?
     @State private var export: OriginalImageExport?
     @State private var saveError: String?
+    @State private var savedToPhotos = false
 
     var body: some View {
         NavigationStack {
@@ -151,8 +158,13 @@ struct MediaGallery: View {
                                 if let url = pictures[selection].live {
                                     NavigationLink { MovieContent(url: url, isLivePhoto: true) } label: { icon("播放实况", "livephoto") }
                                 }
-                                if saving != nil { ProgressView().frame(width: 46, height: 46).accessibilityLabel("正在准备原图") }
-                                else { Button { saving = selection } label: { icon("保存原图到文件", "square.and.arrow.down") } }
+                                if saving != nil { ProgressView().frame(width: 46, height: 46).accessibilityLabel("正在保存原图") }
+                                else {
+                                    Menu {
+                                        Button("保存到照片", systemImage: "photo") { saving = SaveRequest(index: selection, destination: .photos) }
+                                        Button("导出到文件", systemImage: "folder") { saving = SaveRequest(index: selection, destination: .files) }
+                                    } label: { icon("保存原图", "square.and.arrow.down") }
+                                }
                                 if !pictures[selection].original.isFileURL {
                                     ShareLink(item: pictures[selection].original) { icon("分享图片链接", "square.and.arrow.up") }
                                 }
@@ -164,14 +176,21 @@ struct MediaGallery: View {
         }.preferredColorScheme(.dark)
         .accessibilityAction(.escape) { dismiss() }
         .sheet(item: $export) { item in ImageExportPicker(item: item) { export = nil } }
-        .alert("无法保存原图", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) { Button("好") {} } message: { Text(saveError ?? "") }
+        .alert(savedToPhotos ? "已保存到照片" : "无法保存原图", isPresented: Binding(get: { savedToPhotos || saveError != nil }, set: { if !$0 { savedToPhotos = false; saveError = nil } })) { Button("好") {} } message: { Text(saveError ?? "原图已保存到系统照片图库。") }
         .onChange(of: selection) { _, _ in saving = nil }
         .task(id: saving) {
-            guard let index = saving else { return }
+            guard let request = saving else { return }
             do {
-                let item = try await ImagePipeline.shared.originalForExport(pictures[index].original, number: index + 1)
+                let item = try await ImagePipeline.shared.originalForExport(pictures[request.index].original, number: request.index + 1)
                 try Task.checkCancellation()
-                if selection == index { export = item }
+                guard selection == request.index else { return }
+                switch request.destination {
+                case .photos:
+                    try await item.saveToPhotoLibrary()
+                    if !Task.isCancelled { savedToPhotos = true }
+                case .files:
+                    export = item
+                }
             } catch { if !Task.isCancelled { saveError = error.localizedDescription } }
             if !Task.isCancelled { saving = nil }
         }

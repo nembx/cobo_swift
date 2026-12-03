@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import Photos
 import UniformTypeIdentifiers
 
 final class OriginalImageExport: Identifiable, Sendable {
@@ -19,5 +20,26 @@ final class OriginalImageExport: Identifiable, Sendable {
         file = destination
     }
 
+    func saveToPhotoLibrary() async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PhotoLibrarySaveError.accessDenied
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, fileURL: file, options: nil)
+        }
+    }
+
     deinit { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+}
+
+private enum PhotoLibrarySaveError: LocalizedError {
+    case accessDenied
+
+    var errorDescription: String? {
+        switch self {
+        case .accessDenied: "没有照片图库写入权限，请在系统设置中允许访问照片。"
+        }
+    }
 }

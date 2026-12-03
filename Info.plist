@@ -4,5 +4,7 @@
 <dict>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>用于将微博图片保存到系统照片图库。</string>
 </dict>
 </plist>

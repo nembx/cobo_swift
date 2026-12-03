@@ -150,6 +150,19 @@ final class FeedUITests: XCTestCase {
         XCTAssertFalse(app.buttons["open-post-900"].exists)
     }
 
+    @MainActor func testFeedScrollToTopButtonReturnsToFirstPost() {
+        let app = fixtureApp(), firstPost = app.buttons["open-post-1000"]
+        app.collectionViews["post-list"].swipeUp(velocity: .fast)
+        let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
+        XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
+        let scrollToTop = app.buttons["scroll-to-top"]
+        XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
+        scrollToTop.tap()
+        let firstPostVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: firstPost)
+        XCTAssertEqual(XCTWaiter.wait(for: [firstPostVisible], timeout: 5), .completed)
+        XCTAssertFalse(scrollToTop.exists)
+    }
+
     @MainActor func testPullToRefreshReloadsFeed() {
         let app = fixtureApp(distinctRefresh: true)
         let timeline = app.collectionViews["post-list"]

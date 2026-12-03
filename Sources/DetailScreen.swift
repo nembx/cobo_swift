@@ -5,6 +5,11 @@ private struct WriteSheet: Identifiable { let id = UUID(), action: Writing }
 
 struct DetailScreen: View {
     private enum Activity: String, CaseIterable { case comments = "评论", reposts = "转发" }
+    private struct ActivityRequest: Equatable {
+        let activity: Activity
+        let commentsRevision: Int
+        let repostsID: ObjectIdentifier
+    }
     let initial: Post
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
@@ -13,6 +18,8 @@ struct DetailScreen: View {
     @State private var writeSheet: WriteSheet?
     @State private var order = CommentOrder.hot
     @State private var activity = Activity.comments
+    @State private var commentsRevision = 0
+    @State private var loadedCommentsRevision = -1
     @State private var comments = Pager<Reply>()
     @State private var reposts = Pager<Post>()
     @State private var busy = false
@@ -54,8 +61,14 @@ struct DetailScreen: View {
         }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .refreshable { await loadActivity() }
-        .task(id: activity == .comments ? ObjectIdentifier(comments) : ObjectIdentifier(reposts)) {
-            if !(activity == .comments ? comments.started : reposts.started) { await loadActivity() }
+        .task(id: ActivityRequest(activity: activity, commentsRevision: commentsRevision, repostsID: ObjectIdentifier(reposts))) {
+            if activity == .comments {
+                guard loadedCommentsRevision != commentsRevision else { return }
+                await comments.load(first: true, fetch: fetchComments)
+                if !Task.isCancelled { loadedCommentsRevision = commentsRevision }
+            } else if !reposts.started {
+                await reposts.load(first: true, fetch: fetchReposts)
+            }
         }
         .navigationTitle("微博正文").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -69,7 +82,7 @@ struct DetailScreen: View {
         .sheet(item: $writeSheet) { item in
             Composer(action: item.action, onSent: {
                 var updated = post
-                if case .comment = item.action { updated.comments += 1; order = .time; comments = Pager(); activity = .comments }
+                if case .comment = item.action { updated.comments += 1; order = .time; commentsRevision += 1; activity = .comments }
                 if case .repost = item.action { updated.reposts += 1; reposts = Pager(); activity = .reposts }
                 if case .reply(_, let root) = item.action { client.replied(to: root, post: post) }
                 else { client.changedPosts[updated.id] = updated }
@@ -89,7 +102,7 @@ struct DetailScreen: View {
             Spacer()
             if activity == .comments {
                 Menu {
-                    Picker("评论排序", selection: Binding(get: { order }, set: { if order != $0 { order = $0; comments = Pager() } })) {
+                    Picker("评论排序", selection: Binding(get: { order }, set: { if order != $0 { order = $0; commentsRevision += 1 } })) {
                         ForEach(CommentOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } label: { HStack(spacing: 4) { Text(order.rawValue); Image(systemName: "chevron.down").font(.caption2) }.font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44) }

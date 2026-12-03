@@ -1,12 +1,14 @@
 import SwiftUI
 
-private enum TimelineAnchor: Sendable { case viewport }
+private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var feed = Feed.recommended
     @State private var compose = false
+    @State private var feedScrolled = false
+    @State private var topRequest = 0
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
@@ -15,7 +17,7 @@ struct HomeScreen: View {
 
     var body: some View {
         let channel = feed
-        let timeline = FeedScreen(feed: channel, resume: $resumeRequest, onReading: { post in
+        let timeline = FeedScreen(feed: channel, topRequest: topRequest, homeScrolled: $feedScrolled, resume: $resumeRequest, onReading: { post in
             guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
             lastRecordedID = post.id
             client.rememberTimelinePosition(post, in: channel)
@@ -38,12 +40,22 @@ struct HomeScreen: View {
             offeredPosition = client.lastTimelinePosition()
         }
         .onChange(of: feed) {
-            browsedChannel = nil; lastRecordedID = nil
+            feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
             if resumeRequest?.feed != feed { resumeRequest = nil }
         }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if feedScrolled {
+                Button { topRequest += 1 } label: {
+                    Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
+                        .frame(width: 46, height: 46).contentShape(Circle()).coboGlass(in: Circle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityHint("滚动到时间线顶部")
+                .accessibilityIdentifier("scroll-to-top").padding(.trailing, 16).padding(.bottom, 14)
+            }
         }
         .toolbar {
             if let offeredPosition, let previousFeed = offeredPosition.feed, client.library.timelineFilters.allows(offeredPosition.post) {
@@ -77,6 +89,8 @@ struct HomeScreen: View {
 
 struct FeedScreen: View {
     let feed: Feed
+    var topRequest = 0
+    var homeScrolled: Binding<Bool>?
     var resume: Binding<TimelinePosition?> = .constant(nil)
     var onReading: ((Post) -> Void)?
     @State private var profile: ProfileInfo?
@@ -85,12 +99,18 @@ struct FeedScreen: View {
     @State private var resuming = false
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
         else {
             ScrollViewReader { proxy in
                 timeline
+                    .onChange(of: topRequest) { _, _ in
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                            proxy.scrollTo(TimelineAnchor.top, anchor: .top)
+                        }
+                    }
                     .onChange(of: resumeJump) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
                     }
@@ -129,6 +149,12 @@ struct FeedScreen: View {
         let filters = onReading.map { _ in client.library.timelineFilters }
         return PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
                          isVisible: filters.map { $0.allows }, pager: pager, fetch: { try await client.timeline(feed, cursor: $0) }) {
+            if let homeScrolled {
+                Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
+                    .onAppear { homeScrolled.wrappedValue = false }
+                    .onDisappear { homeScrolled.wrappedValue = true }
+            }
             if case .user(let author) = feed {
                 ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -397,7 +423,9 @@ struct DiscoverScreen: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).coboReadingCard()
         }
-        .navigationTitle("发现").searchable(text: $text, prompt: "搜索微博或话题").onSubmit(of: .search, submit)
+        .navigationTitle("发现")
+        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索微博或话题")
+        .onSubmit(of: .search, submit)
     }
     private struct Trend: Identifiable { let rank: Int, id: String }
 }
