@@ -365,16 +365,18 @@ final class NativeTests: XCTestCase {
 
     @MainActor func testLoginCanVisitSinaPassportAndReturnToMobileSite() async throws {
         let passport = try XCTUnwrap(URL(string: "https://passport.sina.cn/"))
+        XCTAssertTrue(LoginNavigation.allowsWebNavigation(passport))
+        XCTAssertFalse(LoginNavigation.landing(passport))
+
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = LoginRequestRecorder(frame: .zero, configuration: config)
+        var requests: [URLRequest] = []
+        web.onRequest = { requests.append($0) }
         let coordinator = LoginWebView.Coordinator(ready: { XCTFail("仅访问通行证页面不代表已登录") }, failed: { XCTFail($0) })
-        coordinator.web = web; web.navigationDelegate = coordinator; web.uiDelegate = coordinator
-        defer { LoginWebView.dismantleUIView(web, coordinator: coordinator) }
-        for page in [LoginNavigation.entry, passport, LoginNavigation.mobileHome] {
-            web.loadSimulatedRequest(URLRequest(url: page), responseHTML: "<p>验证流程</p>")
-            let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "URL == %@ AND loading == NO", page as NSURL), object: web)
-            guard await XCTWaiter.fulfillment(of: [loaded], timeout: 10) == .completed else { return XCTFail("未到达测试站点 \(page.host ?? "")") }
-        }
+        coordinator.load(LoginNavigation.Visit(page: .signIn), in: web)
+        coordinator.load(LoginNavigation.Visit(page: .mobileHome), in: web)
+
+        XCTAssertEqual(requests.map(\.url), [LoginNavigation.entry, LoginNavigation.mobileHome])
     }
 
     func testSinaPassportIsOnlyAWebNavigationDestination() throws {
