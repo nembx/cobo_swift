@@ -5,6 +5,7 @@ private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
     @State private var feed = Feed.recommended
     @State private var compose = false
     @State private var feedScrolled = false
@@ -14,10 +15,11 @@ struct HomeScreen: View {
     @State private var loadedPosition = false
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
+    @State private var foregroundReload = 0
 
     var body: some View {
         let channel = feed
-        let timeline = FeedScreen(feed: channel, topRequest: topRequest, homeScrolled: $feedScrolled, resume: $resumeRequest, onReading: { post in
+        let timeline = FeedScreen(feed: channel, topRequest: topRequest, reloadRequest: foregroundReload, homeScrolled: $feedScrolled, resume: $resumeRequest, onReading: { post in
             guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
             lastRecordedID = post.id
             client.rememberTimelinePosition(post, in: channel)
@@ -38,6 +40,10 @@ struct HomeScreen: View {
             guard !loadedPosition else { return }
             loadedPosition = true
             offeredPosition = client.lastTimelinePosition()
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            guard oldPhase == .background, newPhase == .active else { return }
+            foregroundReload += 1
         }
         .onChange(of: feed) {
             feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
@@ -97,6 +103,7 @@ struct HomeScreen: View {
 struct FeedScreen: View {
     let feed: Feed
     var topRequest = 0
+    var reloadRequest = 0
     var homeScrolled: Binding<Bool>?
     var resume: Binding<TimelinePosition?> = .constant(nil)
     var onReading: ((Post) -> Void)?
@@ -120,6 +127,10 @@ struct FeedScreen: View {
                     }
                     .onChange(of: resumeJump) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
+                    }
+                    .onChange(of: reloadRequest) { _, _ in
+                        pager.reset()
+                        Task { await pager.load(first: true, fetch: { try await client.timeline(feed, cursor: $0) }) }
                     }
                     .task(id: readyPosition?.post.id) {
                         if let position = readyPosition { await resumeTimeline(at: position) }
@@ -436,6 +447,7 @@ struct DiscoverScreen: View {
         // Opening and cancelling the drawer must not also start a List scroll;
         // that secondary scroll is what makes the iOS 26 tab bar pop in and out.
         .scrollDisabled(isSearching)
+        .animation(nil, value: isSearching)
         .onSubmit(of: .search, submit)
     }
     private struct Trend: Identifiable { let rank: Int, id: String }

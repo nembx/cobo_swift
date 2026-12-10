@@ -240,6 +240,15 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.id), ["2"]); XCTAssertNil(model.cursor); XCTAssertFalse(model.loading)
     }
 
+    @MainActor func testPagerResetDropsStaleItemsBeforeForegroundRefresh() async {
+        let model = Pager<Post>(), old = Post(["id": "old"])!, fresh = Post(["id": "fresh"])!
+        await model.load(first: true, fetch: { _ in Page(items: [old], next: nil) })
+        model.reset()
+        XCTAssertTrue(model.items.isEmpty)
+        await model.load(first: true, fetch: { _ in Page(items: [fresh], next: nil) })
+        XCTAssertEqual(model.items.map(\.id), ["fresh"])
+    }
+
     func testLibraryScopesAndRevisions() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

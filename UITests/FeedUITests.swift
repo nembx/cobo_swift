@@ -172,12 +172,11 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
     }
 
-    @MainActor func testReturningFromBackgroundKeepsHomeFeed() {
+    @MainActor func testReturningFromBackgroundRefreshesHomeFeed() {
         let app = fixtureApp(distinctRefresh: true)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertFalse(app.buttons["open-post-900"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.buttons["open-post-1000"].isHittable)
+        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
     }
 
     @MainActor func testColdLaunchCanResumeScrollingFromSavedPost() {

@@ -86,13 +86,20 @@ struct CoboTabShell: View {
             // navigation bar's scroll geometry when it is cancelled. Applying
             // the minimize behavior there makes the tab bar visibly pop back
             // in; only the feed needs scroll-driven compaction.
-            }.tabBarMinimizeBehavior(selection == .feed && feedPath.isEmpty ? .onScrollDown : .never)
+            }
+            .tint(.white)
+            .toolbarBackground(.hidden, for: .tabBar)
+            .toolbarColorScheme(.dark, for: .tabBar)
+            .tabBarMinimizeBehavior(selection == .feed && feedPath.isEmpty ? .onScrollDown : .never)
         } else {
             TabView(selection: $selection) {
                 ForEach(items) { item in
                     tabContent(item).tabItem { Label(item.title, systemImage: item.icon) }.tag(item)
                 }
             }
+            .tint(.white)
+            .toolbarBackground(.hidden, for: .tabBar)
+            .toolbarColorScheme(.dark, for: .tabBar)
         }
     }
 

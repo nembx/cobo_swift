@@ -16,6 +16,20 @@ final class Pager<Item: Identifiable> {
     @ObservationIgnored private var generation = 0
     typealias Fetch = (String?) async throws -> Page<Item>
 
+    /// Discard the current page so the next load fetches a fresh first page.
+    func reset() {
+        generation += 1
+        items = []
+        cursor = nil
+        loading = false
+        started = false
+        error = nil
+        authRequired = false
+        failedFirst = true
+        ids.removeAll()
+        visited.removeAll()
+    }
+
     func load(first: Bool, restore: (() async -> Page<Item>?)? = nil, fetch: Fetch) async {
         guard first || (!loading && cursor != nil) else { return }
         generation += 1
