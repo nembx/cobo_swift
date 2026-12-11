@@ -16,6 +16,8 @@ struct HomeScreen: View {
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
     @State private var foregroundReload = 0
+    @State private var leftForeground = false
+    @State private var hasObservedActive = false
 
     var body: some View {
         let channel = feed
@@ -37,13 +39,24 @@ struct HomeScreen: View {
             }
         }
         .onAppear {
+            if scenePhase == .active { hasObservedActive = true }
             guard !loadedPosition else { return }
             loadedPosition = true
             offeredPosition = client.lastTimelinePosition()
         }
-        .onChange(of: scenePhase) { oldPhase, newPhase in
-            guard oldPhase == .background, newPhase == .active else { return }
-            foregroundReload += 1
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                guard hasObservedActive else {
+                    hasObservedActive = true
+                    leftForeground = false
+                    return
+                }
+                guard leftForeground else { return }
+                leftForeground = false
+                foregroundReload += 1
+            } else if hasObservedActive {
+                leftForeground = true
+            }
         }
         .onChange(of: feed) {
             feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
