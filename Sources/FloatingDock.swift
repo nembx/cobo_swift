@@ -69,6 +69,8 @@ struct CoboTabShell: View {
     @State private var profilePath: [Route] = []
     @State private var discoverPath: [Route] = []
     @State private var savedPath: [Route] = []
+    @State private var feedScrolled = false
+    @State private var topRequest = 0
 
     private var items: [DockItem] {
         let primary = DockItem.ordered(order)
@@ -82,14 +84,12 @@ struct CoboTabShell: View {
                 ForEach(items) { item in
                     Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
                 }
-            // The search drawer on the Discover tab briefly changes the
-            // navigation bar's scroll geometry when it is cancelled. Applying
-            // the minimize behavior there makes the tab bar visibly pop back
-            // in; only the feed needs scroll-driven compaction.
             }
-            .tint(.white)
-            .toolbarBackground(.hidden, for: .tabBar)
-            .toolbarColorScheme(.dark, for: .tabBar)
+            .tabViewBottomAccessory {
+                if selection == .feed && feedPath.isEmpty && feedScrolled {
+                    ScrollToTopAccessory { topRequest += 1 }
+                }
+            }
             .tabBarMinimizeBehavior(selection == .feed && feedPath.isEmpty ? .onScrollDown : .never)
         } else {
             TabView(selection: $selection) {
@@ -97,19 +97,50 @@ struct CoboTabShell: View {
                     tabContent(item).tabItem { Label(item.title, systemImage: item.icon) }.tag(item)
                 }
             }
-            .tint(.white)
-            .toolbarBackground(.hidden, for: .tabBar)
-            .toolbarColorScheme(.dark, for: .tabBar)
         }
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen() }
+        case .feed: NavRoot(path: $feedPath) { HomeScreen(feedScrolled: $feedScrolled, topRequest: $topRequest) }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }
         }
+    }
+}
+
+@available(iOS 26, *)
+struct ScrollToTopAccessory: View {
+    let action: () -> Void
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        if placement == .inline {
+            ScrollToTopButton(action: action)
+        }
+    }
+}
+
+struct ScrollToTopButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button(action: action) {
+                Image(systemName: "arrow.up.to.line")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 46, height: 46)
+                    .contentShape(Circle())
+                    .coboGlass(in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("回到顶部")
+            .accessibilityHint("滚动到时间线顶部")
+            .accessibilityIdentifier("scroll-to-top")
+        }
+        .padding(.horizontal, 16)
     }
 }

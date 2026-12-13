@@ -8,8 +8,8 @@ struct HomeScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed = Feed.recommended
     @State private var compose = false
-    @State private var feedScrolled = false
-    @State private var topRequest = 0
+    @Binding private var feedScrolled: Bool
+    @Binding private var topRequest: Int
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
@@ -18,6 +18,11 @@ struct HomeScreen: View {
     @State private var foregroundReload = 0
     @State private var leftForeground = false
     @State private var hasObservedActive = false
+
+    init(feedScrolled: Binding<Bool>, topRequest: Binding<Int>) {
+        _feedScrolled = feedScrolled
+        _topRequest = topRequest
+    }
 
     var body: some View {
         let channel = feed
@@ -70,17 +75,9 @@ struct HomeScreen: View {
         // regular overlay is anchored to the content frame and drifts when the
         // iOS 26 tab bar changes between its expanded and compact heights.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if feedScrolled {
-                HStack {
-                    Spacer(minLength: 0)
-                    Button { topRequest += 1 } label: {
-                        Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
-                            .frame(width: 46, height: 46).contentShape(Circle()).coboGlass(in: Circle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityHint("滚动到时间线顶部")
-                    .accessibilityIdentifier("scroll-to-top").padding(.trailing, 16)
-                }
-                .padding(.vertical, 7)
+            if #unavailable(iOS 26), feedScrolled {
+                LegacyScrollToTopButton { topRequest += 1 }
+                    .padding(.vertical, 7)
             }
         }
         .toolbar {
@@ -110,6 +107,14 @@ struct HomeScreen: View {
 
     private var channels: some View {
         Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following], id: \.self) { Text($0.title).tag($0) } }
+    }
+}
+
+private struct LegacyScrollToTopButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        ScrollToTopButton(action: action)
     }
 }
 
@@ -441,8 +446,8 @@ private struct VideoPreviewCard: View {
 struct DiscoverScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
-    @Environment(\.isSearching) private var isSearching
     @State private var text = ""
+    @State private var searchPresented = false
     private func submit() { if let term = text.trimmingCharacters(in: .whitespacesAndNewlines).nonempty { navigate(.search(term)) } }
     var body: some View {
         PagedList(empty: "暂无热搜", fetch: { _ in
@@ -456,12 +461,20 @@ struct DiscoverScreen: View {
             }.buttonStyle(.plain).coboReadingCard()
         }
         .navigationTitle("发现")
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索微博或话题")
-        // Opening and cancelling the drawer must not also start a List scroll;
-        // that secondary scroll is what makes the iOS 26 tab bar pop in and out.
-        .scrollDisabled(isSearching)
-        .animation(nil, value: isSearching)
+        .searchable(text: $text, isPresented: $searchPresented,
+                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索微博或话题")
+        .modifier(SearchToolbarPresentationFix())
         .onSubmit(of: .search, submit)
     }
     private struct Trend: Identifiable { let rank: Int, id: String }
+}
+
+private struct SearchToolbarPresentationFix: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 17.1, *) {
+            content.searchPresentationToolbarBehavior(.avoidHidingContent)
+        } else {
+            content
+        }
+    }
 }
