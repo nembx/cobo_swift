@@ -462,20 +462,24 @@ struct DiscoverScreen: View {
 
     private var searchBar: some View {
         let canDismiss = searchFocused || !text.isEmpty
+        let closeIcon = Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         return HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField("搜索微博或话题", text: $text)
                 .focused($searchFocused).submitLabel(.search).onSubmit(submit)
                 .accessibilityIdentifier("discover-search")
-            Button {
-                text = ""
-                searchFocused = false
-            } label: {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            if canDismiss {
+                Button {
+                    text = ""
+                    searchFocused = false
+                } label: {
+                    closeIcon
+                }
+                .buttonStyle(.plain).accessibilityLabel("关闭搜索").accessibilityIdentifier("discover-close-search")
+            } else {
+                closeIcon.hidden().accessibilityHidden(true)
             }
-            .buttonStyle(.plain).accessibilityLabel("关闭搜索").accessibilityIdentifier("discover-close-search")
-            .opacity(canDismiss ? 1 : 0).allowsHitTesting(canDismiss).accessibilityHidden(!canDismiss)
         }
         .padding(.leading, 12).padding(.vertical, 2)
         .background(CoboDesign.surface, in: RoundedRectangle(cornerRadius: 12))
