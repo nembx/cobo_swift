@@ -69,6 +69,10 @@ struct CoboTabShell: View {
     @State private var profilePath: [Route] = []
     @State private var discoverPath: [Route] = []
     @State private var savedPath: [Route] = []
+    @State private var feedScrolled = false
+    @State private var topRequest = 0
+
+    private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
 
     private var items: [DockItem] {
         let primary = DockItem.ordered(order)
@@ -77,36 +81,43 @@ struct CoboTabShell: View {
     }
 
     var body: some View {
-        if #available(iOS 26, *) {
-            TabView(selection: $selection) {
-                ForEach(items) { item in
-                    Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
-                }
-            // The search drawer on the Discover tab briefly changes the
-            // navigation bar's scroll geometry when it is cancelled. Applying
-            // the minimize behavior there makes the tab bar visibly pop back
-            // in; only the feed needs scroll-driven compaction.
+        if #available(iOS 26.1, *) {
+            nativeTabs.tabViewBottomAccessory(isEnabled: isHomeFeed && feedScrolled) {
+                topAccessory
             }
-            .tint(.white)
-            .toolbarBackground(.hidden, for: .tabBar)
-            .toolbarColorScheme(.dark, for: .tabBar)
-            .tabBarMinimizeBehavior(selection == .feed && feedPath.isEmpty ? .onScrollDown : .never)
+        } else if #available(iOS 26, *) {
+            nativeTabs.tabViewBottomAccessory {
+                if isHomeFeed && feedScrolled { topAccessory }
+            }
         } else {
             TabView(selection: $selection) {
                 ForEach(items) { item in
                     tabContent(item).tabItem { Label(item.title, systemImage: item.icon) }.tag(item)
                 }
             }
-            .tint(.white)
-            .toolbarBackground(.hidden, for: .tabBar)
-            .toolbarColorScheme(.dark, for: .tabBar)
         }
+    }
+
+    @available(iOS 26, *)
+    private var nativeTabs: some View {
+        TabView(selection: $selection) {
+            ForEach(items) { item in
+                Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
+            }
+        }
+        .tabBarMinimizeBehavior(isHomeFeed ? .onScrollDown : .never)
+    }
+
+    private var topAccessory: some View {
+        FeedTopButton { topRequest += 1 }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 8)
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen() }
+        case .feed: NavRoot(path: $feedPath) { HomeScreen(feedScrolled: $feedScrolled, topRequest: $topRequest) }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }

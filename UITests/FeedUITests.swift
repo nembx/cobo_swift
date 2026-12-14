@@ -157,6 +157,10 @@ final class FeedUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
         let scrollToTop = app.buttons["scroll-to-top"]
         XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
+        if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
+            let feedTab = app.tabBars.buttons["微博"]
+            XCTAssertEqual(scrollToTop.frame.midY, feedTab.frame.midY, accuracy: 4)
+        }
         scrollToTop.tap()
         let firstPostVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostVisible], timeout: 5), .completed)
