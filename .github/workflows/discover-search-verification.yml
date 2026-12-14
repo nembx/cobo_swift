@@ -1,0 +1,36 @@
+name: Verify Discover Search Dismissal
+
+on:
+  push:
+    branches: [ci/discover-search-close-2836e58]
+
+permissions:
+  contents: read
+
+jobs:
+  discover-search:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test Discover dismissal and Dock on the iPhone simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-4")) | .value[] | select(.name == "iPhone 17 Pro") | .udid] | first // error("No iPhone 17 Pro with iOS 26.4 runtime")')
+          xcrun simctl bootstatus "$simulator" -b
+          test_dock() {
+            local target=$1 result="$RUNNER_TEMP/$2.xcresult" status=0
+            xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
+              -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+              -only-testing:"$target" -resultBundlePath "$result" || status=$?
+            xcrun xcresulttool get test-results summary --path "$result" || true
+            return "$status"
+          }
+          test_dock CoboNativeUITests/DockUITests/testClosingDiscoverSearchKeepsTrendsInPlace discover-search-focused
+          test_dock CoboNativeUITests/DockUITests discover-search-dock
