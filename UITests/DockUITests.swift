@@ -70,7 +70,7 @@ final class DockUITests: XCTestCase {
         recommended.tap(); XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 4))
         app.buttons["搜索与发现"].tap()
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.searchFields["搜索微博或话题"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["discover-search"].waitForExistence(timeout: 5))
         messages.tap(); XCTAssertTrue(app.navigationBars["消息"].waitForExistence(timeout: 5))
         feed.tap(); XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
         app.navigationBars["发现"].buttons.firstMatch.tap(); XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 5))
@@ -89,6 +89,24 @@ final class DockUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         feed.tap(); profile.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testClosingDiscoverSearchKeepsTrendsInPlace() throws {
+        let app = try launch()
+        app.buttons["搜索与发现"].tap()
+        let field = app.textFields["discover-search"], trends = app.staticTexts["实时热搜"]
+        let close = app.buttons["discover-close-search"], keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); XCTAssertTrue(trends.waitForExistence(timeout: 5))
+        let initialGap = trends.frame.minY - field.frame.maxY
+
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5)); XCTAssertTrue(close.isHittable)
+        XCTAssertEqual(trends.frame.minY - field.frame.maxY, initialGap, accuracy: 2)
+
+        close.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5)); XCTAssertFalse(close.exists)
+        XCTAssertTrue(trends.isHittable)
+        XCTAssertEqual(trends.frame.minY - field.frame.maxY, initialGap, accuracy: 2)
     }
 
     @MainActor func testCustomOrderAndPinnedShortcut() throws {

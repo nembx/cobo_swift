@@ -8,8 +8,8 @@ struct HomeScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed = Feed.recommended
     @State private var compose = false
-    @Binding private var feedScrolled: Bool
-    @Binding private var topRequest: Int
+    @Binding var feedScrolled: Bool
+    @Binding var topRequest: Int
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
@@ -18,11 +18,6 @@ struct HomeScreen: View {
     @State private var foregroundReload = 0
     @State private var leftForeground = false
     @State private var hasObservedActive = false
-
-    init(feedScrolled: Binding<Bool>, topRequest: Binding<Int>) {
-        _feedScrolled = feedScrolled
-        _topRequest = topRequest
-    }
 
     var body: some View {
         let channel = feed
@@ -71,13 +66,13 @@ struct HomeScreen: View {
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
         }
-        // Put the control in the same safe-area inset as the system tab bar. A
-        // regular overlay is anchored to the content frame and drifts when the
-        // iOS 26 tab bar changes between its expanded and compact heights.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if #unavailable(iOS 26), feedScrolled {
-                LegacyScrollToTopButton { topRequest += 1 }
-                    .padding(.vertical, 7)
+            if #unavailable(iOS 26) {
+                if feedScrolled {
+                    FeedTopButton(floating: true) { topRequest += 1 }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.trailing, 16).padding(.vertical, 7)
+                }
             }
         }
         .toolbar {
@@ -110,11 +105,18 @@ struct HomeScreen: View {
     }
 }
 
-private struct LegacyScrollToTopButton: View {
+struct FeedTopButton: View {
+    var floating = false
     let action: () -> Void
 
     var body: some View {
-        ScrollToTopButton(action: action)
+        Button(action: action) {
+            let icon = Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
+                .frame(width: 46, height: 46).contentShape(Circle())
+            if floating { icon.coboGlass(in: Circle()) } else { icon }
+        }
+        .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityHint("滚动到时间线顶部")
+        .accessibilityIdentifier("scroll-to-top")
     }
 }
 
@@ -446,35 +448,66 @@ private struct VideoPreviewCard: View {
 struct DiscoverScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.navigate) private var navigate
+    @FocusState private var searchFocused: Bool
     @State private var text = ""
-    @State private var searchPresented = false
-    private func submit() { if let term = text.trimmingCharacters(in: .whitespacesAndNewlines).nonempty { navigate(.search(term)) } }
+
     var body: some View {
+        VStack(spacing: 0) {
+            searchBar
+            trends
+        }
+        .background(CoboDesign.canvas)
+        .navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var searchBar: some View {
+        let canDismiss = searchFocused || !text.isEmpty
+        let closeIcon = Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        return HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("搜索微博或话题", text: $text)
+                .focused($searchFocused).submitLabel(.search).onSubmit(submit)
+                .accessibilityIdentifier("discover-search")
+            if canDismiss {
+                Button {
+                    text = ""
+                    searchFocused = false
+                } label: {
+                    closeIcon
+                }
+                .buttonStyle(.plain).accessibilityLabel("关闭搜索").accessibilityIdentifier("discover-close-search")
+            } else {
+                closeIcon.hidden().accessibilityHidden(true)
+            }
+        }
+        .padding(.leading, 12).padding(.vertical, 2)
+        .background(CoboDesign.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 12).padding(.vertical, 6)
+    }
+
+    private var trends: some View {
         PagedList(empty: "暂无热搜", fetch: { _ in
             let terms = try await client.api.trends(); return Page(items: terms.enumerated().map { Trend(rank: $0.offset + 1, id: $0.element) }, next: nil)
         }) { Label("实时热搜", systemImage: "flame.fill").font(.headline).padding(.vertical, 4).listRowBackground(Color.clear).listRowSeparator(.hidden) } row: { item in
-            Button { navigate(.search(item.id)) } label: {
+            Button { openSearch(item.id) } label: {
                 HStack(spacing: 12) {
                     Text("\(item.rank)").font(.headline.monospacedDigit()).foregroundStyle(item.rank <= 3 ? Color.orange : .secondary).frame(minWidth: 26)
                     Text(item.id); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).coboReadingCard()
         }
-        .navigationTitle("发现")
-        .searchable(text: $text, isPresented: $searchPresented,
-                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索微博或话题")
-        .modifier(SearchToolbarPresentationFix())
-        .onSubmit(of: .search, submit)
     }
-    private struct Trend: Identifiable { let rank: Int, id: String }
-}
 
-private struct SearchToolbarPresentationFix: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 17.1, *) {
-            content.searchPresentationToolbarBehavior(.avoidHidingContent)
-        } else {
-            content
-        }
+    private func submit() {
+        guard let term = text.trimmingCharacters(in: .whitespacesAndNewlines).nonempty else { return }
+        openSearch(term)
     }
+
+    private func openSearch(_ term: String) {
+        searchFocused = false
+        navigate(.search(term))
+    }
+
+    private struct Trend: Identifiable { let rank: Int, id: String }
 }

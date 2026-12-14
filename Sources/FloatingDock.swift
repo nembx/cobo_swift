@@ -72,6 +72,8 @@ struct CoboTabShell: View {
     @State private var feedScrolled = false
     @State private var topRequest = 0
 
+    private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
+
     private var items: [DockItem] {
         let primary = DockItem.ordered(order)
         guard let shortcut = DockItem.shortcut(shortcut) else { return primary }
@@ -79,18 +81,14 @@ struct CoboTabShell: View {
     }
 
     var body: some View {
-        if #available(iOS 26, *) {
-            TabView(selection: $selection) {
-                ForEach(items) { item in
-                    Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
-                }
+        if #available(iOS 26.1, *) {
+            nativeTabs.tabViewBottomAccessory(isEnabled: isHomeFeed && feedScrolled) {
+                topAccessory
             }
-            .tabViewBottomAccessory {
-                if selection == .feed && feedPath.isEmpty && feedScrolled {
-                    ScrollToTopAccessory { topRequest += 1 }
-                }
+        } else if #available(iOS 26, *) {
+            nativeTabs.tabViewBottomAccessory {
+                if isHomeFeed && feedScrolled { topAccessory }
             }
-            .tabBarMinimizeBehavior(selection == .feed && feedPath.isEmpty ? .onScrollDown : .never)
         } else {
             TabView(selection: $selection) {
                 ForEach(items) { item in
@@ -98,6 +96,22 @@ struct CoboTabShell: View {
                 }
             }
         }
+    }
+
+    @available(iOS 26, *)
+    private var nativeTabs: some View {
+        TabView(selection: $selection) {
+            ForEach(items) { item in
+                Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
+            }
+        }
+        .tabBarMinimizeBehavior(isHomeFeed ? .onScrollDown : .never)
+    }
+
+    private var topAccessory: some View {
+        FeedTopButton { topRequest += 1 }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 8)
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
@@ -108,39 +122,5 @@ struct CoboTabShell: View {
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }
         }
-    }
-}
-
-@available(iOS 26, *)
-struct ScrollToTopAccessory: View {
-    let action: () -> Void
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-
-    var body: some View {
-        if placement == .inline {
-            ScrollToTopButton(action: action)
-        }
-    }
-}
-
-struct ScrollToTopButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Button(action: action) {
-                Image(systemName: "arrow.up.to.line")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 46, height: 46)
-                    .contentShape(Circle())
-                    .coboGlass(in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("回到顶部")
-            .accessibilityHint("滚动到时间线顶部")
-            .accessibilityIdentifier("scroll-to-top")
-        }
-        .padding(.horizontal, 16)
     }
 }
