@@ -2,7 +2,7 @@ name: Verify Home Feed Controls
 
 on:
   push:
-    branches: [ci/cobo-1.8.10-dock-sync]
+    branches: [ci/cobo-1.8.10-dock-idle]
 
 permissions:
   contents: read

@@ -35,7 +35,10 @@ struct HomeScreen: View {
             if #available(iOS 18, *) {
                 timeline.onScrollPhaseChange { _, phase in
                     if phase == .interacting { browsedChannel = channel }
-                    if dockMinimizes { dockScroll.isDragging = phase == .interacting }
+                    if dockMinimizes {
+                        dockScroll.isDragging = phase == .interacting
+                        if phase == .idle { dockScroll.finishScrolling() }
+                    }
                 }.onScrollGeometryChange(for: CGFloat.self) { geometry in
                     let insets = geometry.contentInsets
                     let maximum = max(0, geometry.contentSize.height + insets.top + insets.bottom - geometry.containerSize.height)
@@ -115,8 +118,12 @@ struct HomeScreen: View {
     func reset() {
         isDragging = false
         if isMinimized { isMinimized = false }
-        if keepsDockExpanded { keepsDockExpanded = false }
+        finishScrolling()
         turningPoint = nil
+    }
+
+    func finishScrolling() {
+        if keepsDockExpanded { keepsDockExpanded = false }
     }
 
     func update(from previousOffset: CGFloat, to offset: CGFloat) {
@@ -137,12 +144,10 @@ struct HomeScreen: View {
             turningPoint = isMinimized ? peak : offset
         } else {
             let low = min(turningPoint ?? previousOffset, offset)
-            if offset > low, keepsDockExpanded { keepsDockExpanded = false }
             if offset - low >= 16 { isMinimized = true }
             turningPoint = isMinimized ? offset : low
         }
     }
-
 }
 
 private struct FeedTopButton: View {
