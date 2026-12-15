@@ -11,12 +11,12 @@ struct HomeScreen: View {
     @State private var feedScrolled = false
     @State private var topRequest = 0
     let foregroundReload: Int
+    let dockScroll: HomeDockScroll
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
-    @State private var dockScroll = HomeDockScroll()
 
     private var dockMinimizes: Bool {
         if #available(iOS 26, *) { return UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .compact }
@@ -57,10 +57,10 @@ struct HomeScreen: View {
         }
         .onChange(of: feed) {
             feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
-            dockScroll = HomeDockScroll()
+            dockScroll.reset()
             if resumeRequest?.feed != feed { resumeRequest = nil }
         }
-        .onChange(of: dockMinimizes) { dockScroll = HomeDockScroll() }
+        .onChange(of: dockMinimizes) { dockScroll.reset() }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
@@ -109,24 +109,40 @@ struct HomeScreen: View {
 @Observable final class HomeDockScroll {
     @ObservationIgnored var isDragging = false
     private(set) var isMinimized = false
+    private(set) var keepsDockExpanded = false
     @ObservationIgnored private var turningPoint: CGFloat?
+
+    func reset() {
+        isDragging = false
+        if isMinimized { isMinimized = false }
+        if keepsDockExpanded { keepsDockExpanded = false }
+        turningPoint = nil
+    }
 
     func update(from previousOffset: CGFloat, to offset: CGFloat) {
         if offset == 0 {
-            if isMinimized { isMinimized = false }
+            if isMinimized {
+                isMinimized = false
+                keepsDockExpanded = true
+            }
             turningPoint = nil
         } else if !isDragging {
             turningPoint = offset
         } else if isMinimized {
             let peak = max(turningPoint ?? previousOffset, offset)
-            if peak - offset >= 16 { isMinimized = false }
+            if peak - offset >= 16 {
+                isMinimized = false
+                keepsDockExpanded = true
+            }
             turningPoint = isMinimized ? peak : offset
         } else {
             let low = min(turningPoint ?? previousOffset, offset)
+            if offset > low, keepsDockExpanded { keepsDockExpanded = false }
             if offset - low >= 16 { isMinimized = true }
             turningPoint = isMinimized ? offset : low
         }
     }
+
 }
 
 private struct FeedTopButton: View {

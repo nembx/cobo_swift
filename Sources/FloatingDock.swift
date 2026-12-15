@@ -72,6 +72,7 @@ struct CoboTabShell: View {
     @State private var savedPath: [Route] = []
     @State private var foregroundReload = 0
     @State private var needsForegroundRefresh = false
+    @State private var dockScroll = HomeDockScroll()
 
     private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
 
@@ -87,7 +88,10 @@ struct CoboTabShell: View {
                 if phase == .background { needsForegroundRefresh = true }
                 if phase == .active { refreshVisibleHome() }
             }
-            .onChange(of: isHomeFeed) { refreshVisibleHome() }
+            .onChange(of: isHomeFeed) {
+                if !isHomeFeed { dockScroll = HomeDockScroll() }
+                refreshVisibleHome()
+            }
     }
 
     private func refreshVisibleHome() {
@@ -115,13 +119,13 @@ struct CoboTabShell: View {
                 Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
             }
         }
-        .tabBarMinimizeBehavior(isHomeFeed ? .onScrollDown : .never)
+        .tabBarMinimizeBehavior(isHomeFeed && !dockScroll.keepsDockExpanded ? .onScrollDown : .never)
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen(foregroundReload: foregroundReload) }
+        case .feed: NavRoot(path: $feedPath) { HomeScreen(foregroundReload: foregroundReload, dockScroll: dockScroll) }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }
