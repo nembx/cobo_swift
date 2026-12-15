@@ -1,0 +1,54 @@
+name: Verify Home Feed Controls
+
+on:
+  push:
+    branches: [ci/home-feed-controls-0261260-e69ebcbc]
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test on iPhone 17 Pro with iOS 26.4
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-4")) | .value[] | select(.name == "iPhone 17 Pro") | .udid] | first // error("No iPhone 17 Pro with iOS 26.4 runtime")')
+          xcrun simctl bootstatus "$simulator" -b
+          result="$RUNNER_TEMP/home-feed.xcresult"
+          status=0
+          xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
+            -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            -only-testing:CoboNativeTests \
+            -only-testing:CoboNativeUITests/DockUITests \
+            -only-testing:CoboNativeUITests/FeedUITests/testNativeChannelSelectionInLightAndDarkAppearance \
+            -only-testing:CoboNativeUITests/FeedUITests/testHomeTabRemainsSelectedWhenScrolling \
+            -only-testing:CoboNativeUITests/FeedUITests/testFeedScrollToTopButtonReturnsToFirstPost \
+            -only-testing:CoboNativeUITests/FeedUITests/testPullToRefreshReloadsFeed \
+            -only-testing:CoboNativeUITests/FeedUITests/testReturningFromBackgroundRefreshesHomeFeed \
+            -only-testing:CoboNativeUITests/FeedUITests/testReturningFromBackgroundDefersRefreshUntilHomeIsVisible \
+            -resultBundlePath "$result" || status=$?
+          xcrun xcresulttool get test-results summary --path "$result" || true
+          exit "$status"
+      - name: Archive simulator evidence
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/home-feed.xcresult" ]]; then
+            ditto -c -k --keepParent "$RUNNER_TEMP/home-feed.xcresult" "$RUNNER_TEMP/home-feed.xcresult.zip"
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: home-feed-simulator
+          path: ${{ runner.temp }}/home-feed.xcresult.zip
+          if-no-files-found: ignore
+          retention-days: 3

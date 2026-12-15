@@ -5,23 +5,21 @@ private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.scenePhase) private var scenePhase
     @State private var feed = Feed.recommended
     @State private var compose = false
     @Binding var feedScrolled: Bool
     @Binding var topRequest: Int
+    let foregroundReload: Int
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
-    @State private var foregroundReload = 0
-    @State private var leftForeground = false
-    @State private var hasObservedActive = false
 
     var body: some View {
         let channel = feed
-        let timeline = FeedScreen(feed: channel, topRequest: topRequest, reloadRequest: foregroundReload, homeScrolled: $feedScrolled, resume: $resumeRequest, onReading: { post in
+        let scrolled = Binding(get: { feedScrolled }, set: { if feed == channel { feedScrolled = $0 } })
+        let timeline = FeedScreen(feed: channel, topRequest: topRequest, reloadRequest: foregroundReload, homeScrolled: scrolled, resume: $resumeRequest, onReading: { post in
             guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
             lastRecordedID = post.id
             client.rememberTimelinePosition(post, in: channel)
@@ -39,24 +37,9 @@ struct HomeScreen: View {
             }
         }
         .onAppear {
-            if scenePhase == .active { hasObservedActive = true }
             guard !loadedPosition else { return }
             loadedPosition = true
             offeredPosition = client.lastTimelinePosition()
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                guard hasObservedActive else {
-                    hasObservedActive = true
-                    leftForeground = false
-                    return
-                }
-                guard leftForeground else { return }
-                leftForeground = false
-                foregroundReload += 1
-            } else if hasObservedActive {
-                leftForeground = true
-            }
         }
         .onChange(of: feed) {
             feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
@@ -86,9 +69,11 @@ struct HomeScreen: View {
                     .accessibilityIdentifier("resume-timeline")
                 }
             }
-            ToolbarItem(placement: .principal) {
-                if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
-                else { channels.pickerStyle(.segmented).frame(width: 192) }
+            if #available(iOS 26, *), !typeSize.isAccessibilitySize {
+                ToolbarItem(placement: .principal) { channelPicker }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .principal) { channelPicker }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NavigationLink(value: Route.discover) { Label("搜索与发现", systemImage: "magnifyingglass") }
@@ -102,6 +87,11 @@ struct HomeScreen: View {
 
     private var channels: some View {
         Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following], id: \.self) { Text($0.title).tag($0) } }
+    }
+
+    @ViewBuilder private var channelPicker: some View {
+        if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
+        else { channels.pickerStyle(.segmented).frame(width: 192) }
     }
 }
 
@@ -148,10 +138,6 @@ struct FeedScreen: View {
                     .onChange(of: resumeJump) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
                     }
-                    .onChange(of: reloadRequest) { _, _ in
-                        pager.reset()
-                        Task { await pager.load(first: true, fetch: { try await client.timeline(feed, cursor: $0) }) }
-                    }
                     .task(id: readyPosition?.post.id) {
                         if let position = readyPosition { await resumeTimeline(at: position) }
                     }
@@ -183,15 +169,15 @@ struct FeedScreen: View {
         }
     }
 
-    private var timeline: some View {
+    @ViewBuilder private var timeline: some View {
         let filters = onReading.map { _ in client.library.timelineFilters }
-        return PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
-                         isVisible: filters.map { $0.allows }, pager: pager, fetch: { try await client.timeline(feed, cursor: $0) }) {
+        let list = PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
+                         isVisible: filters.map { $0.allows }, pager: pager, reloadRequest: reloadRequest, fetch: { try await client.timeline(feed, cursor: $0) }) {
             if let homeScrolled {
                 Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
-                    .onAppear { homeScrolled.wrappedValue = false }
-                    .onDisappear { homeScrolled.wrappedValue = true }
+                    .onAppear { if #unavailable(iOS 18) { homeScrolled.wrappedValue = false } }
+                    .onDisappear { if #unavailable(iOS 18) { homeScrolled.wrappedValue = true } }
             }
             if case .user(let author) = feed {
                 ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
@@ -210,6 +196,15 @@ struct FeedScreen: View {
                 PostRow(original: post)
             }
         }.coordinateSpace(.named(TimelineAnchor.viewport)).accessibilityIdentifier("post-list")
+        if #available(iOS 18, *), let homeScrolled {
+            list.onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > 64
+            } action: { _, scrolled in
+                homeScrolled.wrappedValue = scrolled
+            }
+        } else {
+            list
+        }
     }
 }
 

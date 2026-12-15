@@ -14,28 +14,26 @@ final class Pager<Item: Identifiable> {
     @ObservationIgnored private var ids: Set<Item.ID> = []
     @ObservationIgnored private var visited: Set<String> = []
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var loadingFirst = false
+    @ObservationIgnored private var lastForegroundRefresh: ContinuousClock.Instant?
     typealias Fetch = (String?) async throws -> Page<Item>
 
-    /// Discard the current page so the next load fetches a fresh first page.
-    func reset() {
-        generation += 1
-        items = []
-        cursor = nil
-        loading = false
-        started = false
-        error = nil
-        authRequired = false
-        failedFirst = true
-        ids.removeAll()
-        visited.removeAll()
+    func refresh(foreground: Bool = false, restore: (() async -> Page<Item>?)? = nil, fetch: Fetch) async {
+        guard !loadingFirst else { return }
+        if foreground {
+            let now = ContinuousClock.now
+            if let lastForegroundRefresh, lastForegroundRefresh.duration(to: now) < .seconds(15) { return }
+            lastForegroundRefresh = now
+        }
+        await load(first: true, restore: restore, fetch: fetch)
     }
 
     func load(first: Bool, restore: (() async -> Page<Item>?)? = nil, fetch: Fetch) async {
         guard first || (!loading && cursor != nil) else { return }
         generation += 1
         let stamp = generation, requested = first ? nil : cursor
-        loading = true; error = nil; authRequired = false
-        defer { if stamp == generation { loading = false } }
+        loading = true; loadingFirst = first; error = nil; authRequired = false
+        defer { if stamp == generation { loading = false; loadingFirst = false } }
         do {
             if first, !started, items.isEmpty, let restore {
                 let saved = await restore()

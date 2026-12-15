@@ -61,6 +61,7 @@ struct DockSettings: View {
 }
 
 struct CoboTabShell: View {
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @State private var selection = DockItem.feed
@@ -71,6 +72,8 @@ struct CoboTabShell: View {
     @State private var savedPath: [Route] = []
     @State private var feedScrolled = false
     @State private var topRequest = 0
+    @State private var foregroundReload = 0
+    @State private var needsForegroundRefresh = false
 
     private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
 
@@ -81,6 +84,21 @@ struct CoboTabShell: View {
     }
 
     var body: some View {
+        tabs
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { needsForegroundRefresh = true }
+                if phase == .active { refreshVisibleHome() }
+            }
+            .onChange(of: isHomeFeed) { refreshVisibleHome() }
+    }
+
+    private func refreshVisibleHome() {
+        guard scenePhase == .active, isHomeFeed, needsForegroundRefresh else { return }
+        needsForegroundRefresh = false
+        foregroundReload += 1
+    }
+
+    @ViewBuilder private var tabs: some View {
         if #available(iOS 26.1, *) {
             nativeTabs.tabViewBottomAccessory(isEnabled: isHomeFeed && feedScrolled) {
                 topAccessory
@@ -110,14 +128,13 @@ struct CoboTabShell: View {
 
     private var topAccessory: some View {
         FeedTopButton { topRequest += 1 }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.horizontal, 8)
+            .fixedSize()
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen(feedScrolled: $feedScrolled, topRequest: $topRequest) }
+        case .feed: NavRoot(path: $feedPath) { HomeScreen(feedScrolled: $feedScrolled, topRequest: $topRequest, foregroundReload: foregroundReload) }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }
