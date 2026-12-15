@@ -64,7 +64,7 @@ struct HomeScreen: View {
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
-            if feedScrolled && (!dockMinimizes || !dockScroll.hidesTopButton) {
+            if feedScrolled && (!dockMinimizes || dockScroll.isMinimized) {
                 FeedTopButton { topRequest += 1 }
                     .padding(.trailing, 16).padding(.bottom, 10)
             }
@@ -108,23 +108,23 @@ struct HomeScreen: View {
 
 @Observable final class HomeDockScroll {
     @ObservationIgnored var isDragging = false
-    private(set) var hidesTopButton = false
+    private(set) var isMinimized = false
     @ObservationIgnored private var turningPoint: CGFloat?
 
     func update(from previousOffset: CGFloat, to offset: CGFloat) {
         if offset == 0 {
-            if hidesTopButton { hidesTopButton = false }
+            if isMinimized { isMinimized = false }
             turningPoint = nil
         } else if !isDragging {
             turningPoint = offset
-        } else if hidesTopButton {
+        } else if isMinimized {
             let peak = max(turningPoint ?? previousOffset, offset)
-            if peak - offset >= 16 { hidesTopButton = false }
-            turningPoint = hidesTopButton ? peak : offset
+            if peak - offset >= 16 { isMinimized = false }
+            turningPoint = isMinimized ? peak : offset
         } else {
             let low = min(turningPoint ?? previousOffset, offset)
-            if offset - low >= 16 { hidesTopButton = true }
-            turningPoint = hidesTopButton ? offset : low
+            if offset - low >= 16 { isMinimized = true }
+            turningPoint = isMinimized ? offset : low
         }
     }
 }

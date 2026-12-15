@@ -259,26 +259,26 @@ final class NativeTests: XCTestCase {
         XCTAssertNil(model.error)
     }
 
-    func testHomeDockScrollHidesTopButtonUntilIntentionalReverseScroll() {
+    func testHomeDockScrollMinimizesUntilIntentionalReverseScroll() {
         let dock = HomeDockScroll()
         dock.isDragging = true
         dock.update(from: 0, to: 10)
-        XCTAssertFalse(dock.hidesTopButton)
+        XCTAssertFalse(dock.isMinimized)
         dock.update(from: 10, to: 22)
-        XCTAssertTrue(dock.hidesTopButton)
+        XCTAssertTrue(dock.isMinimized)
         dock.isDragging = false
         dock.update(from: 22, to: 200)
         dock.update(from: 200, to: 190)
-        XCTAssertTrue(dock.hidesTopButton)
+        XCTAssertTrue(dock.isMinimized)
         dock.isDragging = true
         dock.update(from: 190, to: 184)
-        XCTAssertTrue(dock.hidesTopButton)
+        XCTAssertTrue(dock.isMinimized)
         dock.update(from: 184, to: 172)
-        XCTAssertFalse(dock.hidesTopButton)
+        XCTAssertFalse(dock.isMinimized)
         dock.update(from: 172, to: 210)
-        XCTAssertTrue(dock.hidesTopButton)
+        XCTAssertTrue(dock.isMinimized)
         dock.update(from: 210, to: 0)
-        XCTAssertFalse(dock.hidesTopButton)
+        XCTAssertFalse(dock.isMinimized)
     }
 
     @MainActor func testOverlappingFirstPageRefreshesCoalesce() async {
