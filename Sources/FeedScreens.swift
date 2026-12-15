@@ -7,8 +7,8 @@ struct HomeScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var feed = Feed.recommended
     @State private var compose = false
-    @Binding var feedScrolled: Bool
-    @Binding var topRequest: Int
+    @State private var feedScrolled = false
+    @State private var topRequest = 0
     let foregroundReload: Int
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
@@ -48,14 +48,9 @@ struct HomeScreen: View {
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if #unavailable(iOS 26) {
-                if feedScrolled {
-                    FeedTopButton(floating: true) { topRequest += 1 }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, 16).padding(.vertical, 7)
-                }
+            if feedScrolled {
+                FeedTopButton { topRequest += 1 }
+                    .padding(.trailing, 16).padding(.bottom, 10)
             }
         }
         .toolbar {
@@ -95,15 +90,14 @@ struct HomeScreen: View {
     }
 }
 
-struct FeedTopButton: View {
-    var floating = false
+private struct FeedTopButton: View {
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            let icon = Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
+            Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
                 .frame(width: 46, height: 46).contentShape(Circle())
-            if floating { icon.coboGlass(in: Circle()) } else { icon }
+                .coboGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityHint("滚动到时间线顶部")
         .accessibilityIdentifier("scroll-to-top")
@@ -223,18 +217,15 @@ struct PostRow: View {
                 .lineSpacing(3).accessibilityIdentifier("open-post-" + post.id)
             PostMedia(bodyContent: post.body, postID: post.id)
             if let quote = post.quote { QuoteBlock(quote: quote, limit: 3, postID: post.id) { navigate(.post(post.quotedPost ?? post)) } }
-            VStack(spacing: 6) {
-                Divider()
-                Button { navigate(.post(post)) } label: {
-                    HStack(spacing: 0) {
-                        metric("arrowshape.turn.up.right", post.reposts)
-                        metric("bubble.right", post.comments)
-                        metric(post.liked ? "heart.fill" : "heart", post.likes).foregroundStyle(post.liked ? Color.pink : .secondary)
-                    }.foregroundStyle(.secondary).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
-                    .accessibilityValue("\(post.reposts) 次转发，\(post.comments) 条评论，\(post.likes) 个赞")
-            }
-        }.coboReadingCard()
+            Button { navigate(.post(post)) } label: {
+                HStack(spacing: 0) {
+                    metric("arrowshape.turn.up.right", post.reposts)
+                    metric("bubble.right", post.comments)
+                    metric(post.liked ? "heart.fill" : "heart", post.likes).foregroundStyle(post.liked ? Color.pink : .secondary)
+                }.foregroundStyle(.secondary).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
+                .accessibilityValue("\(post.reposts) 次转发，\(post.comments) 条评论，\(post.likes) 个赞")
+        }.coboReadingCard(outlined: false)
         .contextMenu {
             ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }

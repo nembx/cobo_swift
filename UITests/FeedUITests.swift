@@ -171,16 +171,27 @@ final class FeedUITests: XCTestCase {
 
     @MainActor func testFeedScrollToTopButtonReturnsToFirstPost() {
         let app = fixtureApp(), firstPost = app.buttons["open-post-1000"]
-        app.collectionViews["post-list"].swipeUp(velocity: .fast)
+        let timeline = app.collectionViews["post-list"], feedTab = app.tabBars.buttons["微博"]
+        let expandedWidth = feedTab.frame.width
+        let scrollToTop = app.buttons["scroll-to-top"]
+        XCTAssertFalse(scrollToTop.exists)
+        timeline.swipeUp(velocity: .fast)
         let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
-        let scrollToTop = app.buttons["scroll-to-top"]
         XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
-        XCTAssertEqual(scrollToTop.frame.width, scrollToTop.frame.height, accuracy: 4)
         if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
-            let feedTab = app.tabBars.buttons["微博"]
-            XCTAssertEqual(scrollToTop.frame.midY, feedTab.frame.midY, accuracy: 4)
+            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in feedTab.frame.width < expandedWidth - 8 }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 5), .completed)
         }
+        let buttonFrame = scrollToTop.frame
+        XCTAssertEqual(buttonFrame.width, 46, accuracy: 4)
+        XCTAssertEqual(buttonFrame.height, 46, accuracy: 4)
+        XCTAssertLessThanOrEqual(buttonFrame.maxY, feedTab.frame.minY)
+        XCTAssertTrue(scrollToTop.isHittable)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Back to top after scrolling"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         scrollToTop.tap()
         let firstPostVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostVisible], timeout: 5), .completed)

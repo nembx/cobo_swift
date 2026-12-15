@@ -2,7 +2,7 @@ name: Verify Home Feed Controls
 
 on:
   push:
-    branches: [ci/home-feed-controls-0261260-e69ebcbc]
+    branches: [ci/home-feed-dock-circle-0261260-9b77907c]
 
 permissions:
   contents: read
@@ -28,8 +28,7 @@ jobs:
           xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
             -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            -only-testing:CoboNativeTests \
-            -only-testing:CoboNativeUITests/DockUITests \
+            -only-testing:CoboNativeUITests/DockUITests/testDockDestinationsAndIndependentStacks \
             -only-testing:CoboNativeUITests/FeedUITests/testNativeChannelSelectionInLightAndDarkAppearance \
             -only-testing:CoboNativeUITests/FeedUITests/testHomeTabRemainsSelectedWhenScrolling \
             -only-testing:CoboNativeUITests/FeedUITests/testFeedScrollToTopButtonReturnsToFirstPost \

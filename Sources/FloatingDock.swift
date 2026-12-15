@@ -70,8 +70,6 @@ struct CoboTabShell: View {
     @State private var profilePath: [Route] = []
     @State private var discoverPath: [Route] = []
     @State private var savedPath: [Route] = []
-    @State private var feedScrolled = false
-    @State private var topRequest = 0
     @State private var foregroundReload = 0
     @State private var needsForegroundRefresh = false
 
@@ -99,14 +97,8 @@ struct CoboTabShell: View {
     }
 
     @ViewBuilder private var tabs: some View {
-        if #available(iOS 26.1, *) {
-            nativeTabs.tabViewBottomAccessory(isEnabled: isHomeFeed && feedScrolled) {
-                topAccessory
-            }
-        } else if #available(iOS 26, *) {
-            nativeTabs.tabViewBottomAccessory {
-                if isHomeFeed && feedScrolled { topAccessory }
-            }
+        if #available(iOS 26, *) {
+            nativeTabs
         } else {
             TabView(selection: $selection) {
                 ForEach(items) { item in
@@ -126,15 +118,10 @@ struct CoboTabShell: View {
         .tabBarMinimizeBehavior(isHomeFeed ? .onScrollDown : .never)
     }
 
-    private var topAccessory: some View {
-        FeedTopButton { topRequest += 1 }
-            .fixedSize()
-    }
-
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen(feedScrolled: $feedScrolled, topRequest: $topRequest, foregroundReload: foregroundReload) }
+        case .feed: NavRoot(path: $feedPath) { HomeScreen(foregroundReload: foregroundReload) }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }
