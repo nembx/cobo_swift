@@ -171,26 +171,32 @@ final class FeedUITests: XCTestCase {
 
     @MainActor func testFeedScrollToTopButtonReturnsToFirstPost() {
         let app = fixtureApp(), firstPost = app.buttons["open-post-1000"]
-        let timeline = app.collectionViews["post-list"], tabBar = app.tabBars.firstMatch
+        let timeline = app.collectionViews["post-list"], feedTab = app.tabBars.buttons["微博"]
         let scrollToTop = app.buttons["scroll-to-top"]
-        let messagesTab = tabBar.buttons["消息"]
         let collapsible = if #available(iOS 26, *) { UIDevice.current.userInterfaceIdiom == .phone } else { false }
+        let expandedWidth = feedTab.frame.width
         XCTAssertFalse(scrollToTop.exists)
         timeline.swipeUp(velocity: .fast)
         let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
         if collapsible {
-            let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-            let end = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let width = feedTab.frame.width
+                return width > 0 && width < expandedWidth - 8
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 10), .completed)
             XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
-            let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: messagesTab)
-            XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
+            timeline.swipeUp(velocity: .fast)
+            timeline.swipeDown(velocity: .slow)
+            let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(feedTab.frame.width - expandedWidth) < 4
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 10), .completed)
             XCTAssertFalse(firstPost.isHittable)
             XCTAssertTrue(scrollToTop.waitForNonExistence(timeout: 5))
-            end.press(forDuration: 0.05, thenDragTo: start, withVelocity: .slow, thenHoldForDuration: 0.35)
-            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: messagesTab)
-            XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 5), .completed)
+            timeline.swipeUp(velocity: .fast)
+            let recollapsed = XCTNSPredicateExpectation(predicate: collapsed.predicate, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [recollapsed], timeout: 10), .completed)
         }
         XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
         let buttonFrame = scrollToTop.frame

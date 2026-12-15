@@ -2,7 +2,7 @@ name: Verify Home Feed Controls
 
 on:
   push:
-    branches: [ci/home-feed-dock-show-0261260]
+    branches: [ci/cobo-1.8.10-preflight]
 
 permissions:
   contents: read
@@ -28,7 +28,12 @@ jobs:
           xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
             -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            -only-testing:CoboNativeTests/NativeTests/testHomeDockScrollMinimizesUntilIntentionalReverseScroll \
+            -only-testing:CoboNativeTests \
+            -only-testing:CoboNativeUITests/DockUITests \
+            -only-testing:CoboNativeUITests/FeedUITests/testNativeChannelSelectionInLightAndDarkAppearance \
+            -only-testing:CoboNativeUITests/FeedUITests/testPullToRefreshReloadsFeed \
+            -only-testing:CoboNativeUITests/FeedUITests/testReturningFromBackgroundRefreshesHomeFeed \
+            -only-testing:CoboNativeUITests/FeedUITests/testReturningFromBackgroundDefersRefreshUntilHomeIsVisible \
             -only-testing:CoboNativeUITests/FeedUITests/testHomeTabRemainsSelectedWhenScrolling \
             -only-testing:CoboNativeUITests/FeedUITests/testFeedScrollToTopButtonReturnsToFirstPost \
             -resultBundlePath "$result" || status=$?
