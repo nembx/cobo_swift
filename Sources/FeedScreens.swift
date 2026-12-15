@@ -5,6 +5,7 @@ private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var feed = Feed.recommended
     @State private var compose = false
     @State private var feedScrolled = false
@@ -15,6 +16,12 @@ struct HomeScreen: View {
     @State private var loadedPosition = false
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
+    @State private var dockScroll = HomeDockScroll()
+
+    private var dockMinimizes: Bool {
+        if #available(iOS 26, *) { return UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .compact }
+        return false
+    }
 
     var body: some View {
         let channel = feed
@@ -28,6 +35,13 @@ struct HomeScreen: View {
             if #available(iOS 18, *) {
                 timeline.onScrollPhaseChange { _, phase in
                     if phase == .interacting { browsedChannel = channel }
+                    if dockMinimizes { dockScroll.isDragging = phase == .interacting }
+                }.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    let insets = geometry.contentInsets
+                    let maximum = max(0, geometry.contentSize.height + insets.top + insets.bottom - geometry.containerSize.height)
+                    return min(maximum, max(0, geometry.contentOffset.y + insets.top))
+                } action: { oldOffset, offset in
+                    if dockMinimizes { dockScroll.update(from: oldOffset, to: offset) }
                 }
             } else {
                 timeline.simultaneousGesture(DragGesture(minimumDistance: 16)
@@ -43,12 +57,14 @@ struct HomeScreen: View {
         }
         .onChange(of: feed) {
             feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
+            dockScroll = HomeDockScroll()
             if resumeRequest?.feed != feed { resumeRequest = nil }
         }
+        .onChange(of: dockMinimizes) { dockScroll = HomeDockScroll() }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
-            if feedScrolled {
+            if feedScrolled && (!dockMinimizes || !dockScroll.hidesTopButton) {
                 FeedTopButton { topRequest += 1 }
                     .padding(.trailing, 16).padding(.bottom, 10)
             }
@@ -87,6 +103,29 @@ struct HomeScreen: View {
     @ViewBuilder private var channelPicker: some View {
         if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
         else { channels.pickerStyle(.segmented).frame(width: 192) }
+    }
+}
+
+@Observable final class HomeDockScroll {
+    @ObservationIgnored var isDragging = false
+    private(set) var hidesTopButton = false
+    @ObservationIgnored private var turningPoint: CGFloat?
+
+    func update(from previousOffset: CGFloat, to offset: CGFloat) {
+        if offset == 0 {
+            if hidesTopButton { hidesTopButton = false }
+            turningPoint = nil
+        } else if !isDragging {
+            turningPoint = offset
+        } else if hidesTopButton {
+            let peak = max(turningPoint ?? previousOffset, offset)
+            if peak - offset >= 16 { hidesTopButton = false }
+            turningPoint = hidesTopButton ? peak : offset
+        } else {
+            let low = min(turningPoint ?? previousOffset, offset)
+            if offset - low >= 16 { hidesTopButton = true }
+            turningPoint = hidesTopButton ? offset : low
+        }
     }
 }
 

@@ -171,25 +171,36 @@ final class FeedUITests: XCTestCase {
 
     @MainActor func testFeedScrollToTopButtonReturnsToFirstPost() {
         let app = fixtureApp(), firstPost = app.buttons["open-post-1000"]
-        let timeline = app.collectionViews["post-list"], feedTab = app.tabBars.buttons["微博"]
-        let expandedWidth = feedTab.frame.width
+        let timeline = app.collectionViews["post-list"], tabBar = app.tabBars.firstMatch
+        let expandedWidth = tabBar.frame.width
         let scrollToTop = app.buttons["scroll-to-top"]
         XCTAssertFalse(scrollToTop.exists)
         timeline.swipeUp(velocity: .fast)
         let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
-        XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
         if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
-            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in feedTab.frame.width < expandedWidth - 8 }, object: nil)
+            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in tabBar.frame.width < expandedWidth - 8 }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 5), .completed)
+            XCTAssertTrue(scrollToTop.waitForNonExistence(timeout: 5))
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "Collapsed dock without back-to-top"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            let end = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+            let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(tabBar.frame.width - expandedWidth) < 4 }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
+            XCTAssertFalse(firstPost.isHittable)
         }
+        XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
         let buttonFrame = scrollToTop.frame
         XCTAssertEqual(buttonFrame.width, 46, accuracy: 4)
         XCTAssertEqual(buttonFrame.height, 46, accuracy: 4)
-        XCTAssertLessThanOrEqual(buttonFrame.maxY, feedTab.frame.minY)
+        XCTAssertLessThanOrEqual(buttonFrame.maxY, tabBar.frame.minY)
         XCTAssertTrue(scrollToTop.isHittable)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Back to top after scrolling"
+        screenshot.name = "Back to top beside expanded dock"
         screenshot.lifetime = .keepAlways
         add(screenshot)
         scrollToTop.tap()
