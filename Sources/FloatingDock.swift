@@ -61,6 +61,7 @@ struct DockSettings: View {
 }
 
 struct CoboTabShell: View {
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @State private var selection = DockItem.feed
@@ -69,8 +70,9 @@ struct CoboTabShell: View {
     @State private var profilePath: [Route] = []
     @State private var discoverPath: [Route] = []
     @State private var savedPath: [Route] = []
-    @State private var feedScrolled = false
-    @State private var topRequest = 0
+    @State private var foregroundReload = 0
+    @State private var needsForegroundRefresh = false
+    @State private var dockScroll = HomeDockScroll()
 
     private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
 
@@ -81,14 +83,26 @@ struct CoboTabShell: View {
     }
 
     var body: some View {
-        if #available(iOS 26.1, *) {
-            nativeTabs.tabViewBottomAccessory(isEnabled: isHomeFeed && feedScrolled) {
-                topAccessory
+        tabs
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { needsForegroundRefresh = true }
+                if phase == .active { refreshVisibleHome() }
             }
-        } else if #available(iOS 26, *) {
-            nativeTabs.tabViewBottomAccessory {
-                if isHomeFeed && feedScrolled { topAccessory }
+            .onChange(of: isHomeFeed) {
+                if !isHomeFeed { dockScroll = HomeDockScroll() }
+                refreshVisibleHome()
             }
+    }
+
+    private func refreshVisibleHome() {
+        guard scenePhase == .active, isHomeFeed, needsForegroundRefresh else { return }
+        needsForegroundRefresh = false
+        foregroundReload += 1
+    }
+
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 26, *) {
+            nativeTabs
         } else {
             TabView(selection: $selection) {
                 ForEach(items) { item in
@@ -105,19 +119,13 @@ struct CoboTabShell: View {
                 Tab(item.title, systemImage: item.icon, value: item) { tabContent(item) }
             }
         }
-        .tabBarMinimizeBehavior(isHomeFeed ? .onScrollDown : .never)
-    }
-
-    private var topAccessory: some View {
-        FeedTopButton { topRequest += 1 }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.horizontal, 8)
+        .tabBarMinimizeBehavior(isHomeFeed && !dockScroll.keepsDockExpanded ? .onScrollDown : .never)
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen(feedScrolled: $feedScrolled, topRequest: $topRequest) }
+        case .feed: NavRoot(path: $feedPath) { HomeScreen(foregroundReload: foregroundReload, dockScroll: dockScroll) }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }

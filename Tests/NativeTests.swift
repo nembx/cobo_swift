@@ -240,13 +240,77 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.id), ["2"]); XCTAssertNil(model.cursor); XCTAssertFalse(model.loading)
     }
 
-    @MainActor func testPagerResetDropsStaleItemsBeforeForegroundRefresh() async {
+    @MainActor func testForegroundRefreshKeepsPostsOnFailureAndManualRefreshBypassesThrottle() async {
         let model = Pager<Post>(), old = Post(["id": "old"])!, fresh = Post(["id": "fresh"])!
-        await model.load(first: true, fetch: { _ in Page(items: [old], next: nil) })
-        model.reset()
-        XCTAssertTrue(model.items.isEmpty)
-        await model.load(first: true, fetch: { _ in Page(items: [fresh], next: nil) })
+        await model.refresh { _ in Page(items: [old], next: "old-cursor") }
+        await model.refresh(foreground: true) { cursor in
+            XCTAssertNil(cursor)
+            XCTAssertEqual(model.items.map(\.id), ["old"])
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.cursor, "old-cursor")
+        await model.refresh(foreground: true) { _ in
+            XCTFail("Repeated foreground refresh should be throttled")
+            return Page(items: [], next: nil)
+        }
+        await model.refresh { _ in Page(items: [fresh], next: nil) }
         XCTAssertEqual(model.items.map(\.id), ["fresh"])
+        XCTAssertNil(model.error)
+    }
+
+    func testHomeDockScrollMinimizesUntilIntentionalReverseScroll() {
+        let dock = HomeDockScroll()
+        dock.isDragging = true
+        dock.update(from: 0, to: 10)
+        XCTAssertFalse(dock.isMinimized)
+        dock.update(from: 10, to: 22)
+        XCTAssertTrue(dock.isMinimized)
+        dock.isDragging = false
+        dock.update(from: 22, to: 200)
+        dock.update(from: 200, to: 190)
+        XCTAssertTrue(dock.isMinimized)
+        dock.isDragging = true
+        dock.update(from: 190, to: 184)
+        XCTAssertTrue(dock.isMinimized)
+        dock.update(from: 184, to: 172)
+        XCTAssertFalse(dock.isMinimized)
+        XCTAssertTrue(dock.keepsDockExpanded)
+        dock.finishScrolling()
+        XCTAssertFalse(dock.keepsDockExpanded)
+        XCTAssertFalse(dock.isMinimized)
+        dock.update(from: 172, to: 210)
+        XCTAssertTrue(dock.isMinimized)
+        dock.update(from: 210, to: 0)
+        XCTAssertFalse(dock.isMinimized)
+        XCTAssertTrue(dock.keepsDockExpanded)
+        dock.reset()
+        XCTAssertFalse(dock.keepsDockExpanded)
+    }
+
+    @MainActor func testOverlappingFirstPageRefreshesCoalesce() async {
+        let model = Pager<Post>()
+        var pending: CheckedContinuation<Page<Post>, Never>?
+        let running = Task { await model.refresh { _ in await withCheckedContinuation { pending = $0 } } }
+        while pending == nil { await Task.yield() }
+        await model.refresh(foreground: true) { _ in
+            XCTFail("Foreground refresh should reuse the in-progress first page")
+            return Page(items: [], next: nil)
+        }
+        pending?.resume(returning: Page(items: [Post(["id": "fresh"])!], next: nil))
+        await running.value
+        XCTAssertEqual(model.items.map(\.id), ["fresh"])
+    }
+
+    func testOnlyHomeFirstPagesRevalidateHTTPResponses() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api = WeiboAPI(configuration: config)
+        for feed in [Feed.recommended, .following] {
+            let first = try await api.feed(feed, cursor: nil)
+            let next = try await api.feed(feed, cursor: "older")
+            XCTAssertEqual(first.items.first?.body.text, "revalidate")
+            XCTAssertEqual(next.items.first?.body.text, "default")
+        }
     }
 
     func testLibraryScopesAndRevisions() async throws {
@@ -602,6 +666,11 @@ private final class StubProtocol: URLProtocol {
         let response = HTTPURLResponse(url: url, statusCode: protected ? 432 : 200, httpVersion: nil, headerFields: nil)!
         let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "containerid" }?.value ?? ""
         var json: JSONObject = ["ok": 1, "data": ["cards": [["mblog": ["id": 1, "text": term]]]]]
+        if url.path == "/feed/friends" || term == "102803" {
+            let revalidates = request.cachePolicy == .reloadIgnoringLocalCacheData && request.value(forHTTPHeaderField: "Cache-Control") == "no-cache"
+            let post: JSONObject = ["id": 1, "text": revalidates ? "revalidate" : "default"]
+            json["data"] = ["statuses": [post], "cards": [["mblog": post]]] as JSONObject
+        }
         if url.path == "/statuses/show" {
             let base = "https://fixture.invalid/\(UUID().uuidString)/"
             json["data"] = ["id": "123", "page_info": ["type": "video", "page_pic": base + "main.jpg"], "retweeted_status": ["page_info": ["type": "video", "page_pic": base + "quoted.jpg"]]] as JSONObject

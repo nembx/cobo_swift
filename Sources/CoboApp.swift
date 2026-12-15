@@ -68,19 +68,26 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
     var restore: (() async -> Page<Item>?)? = nil
     var isVisible: ((Item) -> Bool)?
-    @State var pager = Pager<Item>()
+    var pager: Pager<Item>?
+    var reloadRequest = 0
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
+    @State private var ownedPager = Pager<Item>()
+
     var body: some View {
+        let pager = pager ?? ownedPager
         List {
             header()
             PagedRows(pager: pager, empty: empty, fetch: fetch, isVisible: isVisible, row: row)
         }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
-        .refreshable { await pager.load(first: true, fetch: fetch) }
+        .refreshable { await pager.refresh(fetch: fetch) }
         .task {
             guard !pager.started else { return }
-            await pager.load(first: true, restore: restore, fetch: fetch)
+            await pager.refresh(restore: restore, fetch: fetch)
+        }
+        .onChange(of: reloadRequest) {
+            Task { await pager.refresh(foreground: true, fetch: fetch) }
         }
     }
 }
