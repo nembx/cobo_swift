@@ -180,12 +180,17 @@ final class FeedUITests: XCTestCase {
         let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
         if collapsible {
-            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let width = feedTab.frame.width
-                return width > 0 && width < expandedWidth - 8
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 10), .completed)
-            XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
+            func assertCollapsedAndAligned(line: UInt = #line) {
+                let aligned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let tab = feedTab.frame
+                    guard tab.width > 0, tab.width < expandedWidth - 8, scrollToTop.exists else { return false }
+                    let button = scrollToTop.frame
+                    return button.minX > tab.maxX && abs(button.midY - tab.midY) <= 4
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [aligned], timeout: 10), .completed,
+                               "Feed tab: \(feedTab.frame), back to top: \(scrollToTop.frame)", line: line)
+            }
+            assertCollapsedAndAligned()
             timeline.swipeUp(velocity: .fast)
             timeline.swipeDown(velocity: .slow)
             let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -195,8 +200,7 @@ final class FeedUITests: XCTestCase {
             XCTAssertFalse(firstPost.isHittable)
             XCTAssertTrue(scrollToTop.waitForNonExistence(timeout: 5))
             timeline.swipeUp(velocity: .fast)
-            let recollapsed = XCTNSPredicateExpectation(predicate: collapsed.predicate, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [recollapsed], timeout: 10), .completed)
+            assertCollapsedAndAligned()
         }
         XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
         let buttonFrame = scrollToTop.frame

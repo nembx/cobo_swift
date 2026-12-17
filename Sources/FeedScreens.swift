@@ -5,23 +5,18 @@ private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var feed = Feed.recommended
     @State private var compose = false
-    @State private var feedScrolled = false
-    @State private var topRequest = 0
     let foregroundReload: Int
     let dockScroll: HomeDockScroll
+    let dockMinimizes: Bool
+    @Binding var feedScrolled: Bool
+    @Binding var topRequest: Int
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
-
-    private var dockMinimizes: Bool {
-        if #available(iOS 26, *) { return UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .compact }
-        return false
-    }
 
     var body: some View {
         let channel = feed
@@ -67,7 +62,7 @@ struct HomeScreen: View {
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
-            if feedScrolled && (!dockMinimizes || dockScroll.isMinimized) {
+            if feedScrolled && !dockMinimizes {
                 FeedTopButton { topRequest += 1 }
                     .padding(.trailing, 16).padding(.bottom, 10)
             }
@@ -150,7 +145,7 @@ struct HomeScreen: View {
     }
 }
 
-private struct FeedTopButton: View {
+struct FeedTopButton: View {
     let action: () -> Void
 
     var body: some View {
