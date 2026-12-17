@@ -128,11 +128,15 @@ struct CoboTabShell: View {
             }
         }
         .tabBarMinimizeBehavior(isHomeFeed && !dockScroll.keepsDockExpanded ? .onScrollDown : .never)
-        // The feed's safe area still reserves the full tab bar height when minimized.
+        // The feed's safe area still reserves the full tab bar height when minimized,
+        // and the collapsed tab circle sits below the bottom safe area edge with a
+        // 28pt bottom inset on iPhone. Measure the 46pt button from the physical
+        // bottom (29pt inset) so its center lines up with the 48pt system circle.
         .overlay(alignment: .bottomTrailing) {
             if isHomeFeed && dockMinimizes && feedScrolled && dockScroll.isMinimized {
                 FeedTopButton { topRequest += 1 }
-                    .padding(.trailing, 29).padding(.bottom, 10)
+                    .padding(.trailing, 29).padding(.bottom, 29)
+                    .ignoresSafeArea(.container, edges: .bottom)
             }
         }
     }
