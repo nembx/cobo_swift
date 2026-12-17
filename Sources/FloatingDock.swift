@@ -62,6 +62,7 @@ struct DockSettings: View {
 
 struct CoboTabShell: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
     @State private var selection = DockItem.feed
@@ -73,8 +74,15 @@ struct CoboTabShell: View {
     @State private var foregroundReload = 0
     @State private var needsForegroundRefresh = false
     @State private var dockScroll = HomeDockScroll()
+    @State private var feedScrolled = false
+    @State private var topRequest = 0
 
     private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
+
+    private var dockMinimizes: Bool {
+        if #available(iOS 26, *) { return UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .compact }
+        return false
+    }
 
     private var items: [DockItem] {
         let primary = DockItem.ordered(order)
@@ -120,12 +128,23 @@ struct CoboTabShell: View {
             }
         }
         .tabBarMinimizeBehavior(isHomeFeed && !dockScroll.keepsDockExpanded ? .onScrollDown : .never)
+        // The feed's safe area still reserves the full tab bar height when minimized.
+        .overlay(alignment: .bottomTrailing) {
+            if isHomeFeed && dockMinimizes && feedScrolled && dockScroll.isMinimized {
+                FeedTopButton { topRequest += 1 }
+                    .padding(.trailing, 29).padding(.bottom, 10)
+            }
+        }
     }
 
     @ViewBuilder private func tabContent(_ item: DockItem) -> some View {
         switch item {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
-        case .feed: NavRoot(path: $feedPath) { HomeScreen(foregroundReload: foregroundReload, dockScroll: dockScroll) }
+        case .feed:
+            NavRoot(path: $feedPath) {
+                HomeScreen(foregroundReload: foregroundReload, dockScroll: dockScroll, dockMinimizes: dockMinimizes,
+                           feedScrolled: $feedScrolled, topRequest: $topRequest)
+            }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
         case .saved: NavRoot(path: $savedPath) { LibraryScreen(saved: true) }
