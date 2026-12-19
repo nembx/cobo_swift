@@ -5,9 +5,11 @@ private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.scenePhase) private var scenePhase
     @State private var feed = Feed.recommended
     @State private var compose = false
+    let foregroundReload: Int
+    let dockScroll: HomeDockScroll
+    let dockMinimizes: Bool
     @Binding var feedScrolled: Bool
     @Binding var topRequest: Int
     @State private var offeredPosition: TimelinePosition?
@@ -15,13 +17,11 @@ struct HomeScreen: View {
     @State private var loadedPosition = false
     @State private var browsedChannel: Feed?
     @State private var lastRecordedID: String?
-    @State private var foregroundReload = 0
-    @State private var leftForeground = false
-    @State private var hasObservedActive = false
 
     var body: some View {
         let channel = feed
-        let timeline = FeedScreen(feed: channel, topRequest: topRequest, reloadRequest: foregroundReload, homeScrolled: $feedScrolled, resume: $resumeRequest, onReading: { post in
+        let scrolled = Binding(get: { feedScrolled }, set: { if feed == channel { feedScrolled = $0 } })
+        let timeline = FeedScreen(feed: channel, topRequest: topRequest, reloadRequest: foregroundReload, homeScrolled: scrolled, resume: $resumeRequest, onReading: { post in
             guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
             lastRecordedID = post.id
             client.rememberTimelinePosition(post, in: channel)
@@ -30,6 +30,16 @@ struct HomeScreen: View {
             if #available(iOS 18, *) {
                 timeline.onScrollPhaseChange { _, phase in
                     if phase == .interacting { browsedChannel = channel }
+                    if dockMinimizes {
+                        dockScroll.isDragging = phase == .interacting
+                        if phase == .idle { dockScroll.finishScrolling() }
+                    }
+                }.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    let insets = geometry.contentInsets
+                    let maximum = max(0, geometry.contentSize.height + insets.top + insets.bottom - geometry.containerSize.height)
+                    return min(maximum, max(0, geometry.contentOffset.y + insets.top))
+                } action: { oldOffset, offset in
+                    if dockMinimizes { dockScroll.update(from: oldOffset, to: offset) }
                 }
             } else {
                 timeline.simultaneousGesture(DragGesture(minimumDistance: 16)
@@ -39,40 +49,22 @@ struct HomeScreen: View {
             }
         }
         .onAppear {
-            if scenePhase == .active { hasObservedActive = true }
             guard !loadedPosition else { return }
             loadedPosition = true
             offeredPosition = client.lastTimelinePosition()
         }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                guard hasObservedActive else {
-                    hasObservedActive = true
-                    leftForeground = false
-                    return
-                }
-                guard leftForeground else { return }
-                leftForeground = false
-                foregroundReload += 1
-            } else if hasObservedActive {
-                leftForeground = true
-            }
-        }
         .onChange(of: feed) {
             feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
+            dockScroll.reset()
             if resumeRequest?.feed != feed { resumeRequest = nil }
         }
+        .onChange(of: dockMinimizes) { dockScroll.reset() }
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if #unavailable(iOS 26) {
-                if feedScrolled {
-                    FeedTopButton(floating: true) { topRequest += 1 }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, 16).padding(.vertical, 7)
-                }
+            if feedScrolled && !dockMinimizes {
+                FeedTopButton { topRequest += 1 }
+                    .padding(.trailing, 16).padding(.bottom, 10)
             }
         }
         .toolbar {
@@ -86,9 +78,11 @@ struct HomeScreen: View {
                     .accessibilityIdentifier("resume-timeline")
                 }
             }
-            ToolbarItem(placement: .principal) {
-                if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
-                else { channels.pickerStyle(.segmented).frame(width: 192) }
+            if #available(iOS 26, *), !typeSize.isAccessibilitySize {
+                ToolbarItem(placement: .principal) { channelPicker }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .principal) { channelPicker }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NavigationLink(value: Route.discover) { Label("搜索与发现", systemImage: "magnifyingglass") }
@@ -103,17 +97,62 @@ struct HomeScreen: View {
     private var channels: some View {
         Picker("时间线", selection: $feed) { ForEach([Feed.recommended, .following], id: \.self) { Text($0.title).tag($0) } }
     }
+
+    @ViewBuilder private var channelPicker: some View {
+        if typeSize.isAccessibilitySize { channels.pickerStyle(.menu) }
+        else { channels.pickerStyle(.segmented).frame(width: 192) }
+    }
+}
+
+@Observable final class HomeDockScroll {
+    @ObservationIgnored var isDragging = false
+    private(set) var isMinimized = false
+    private(set) var keepsDockExpanded = false
+    @ObservationIgnored private var turningPoint: CGFloat?
+
+    func reset() {
+        isDragging = false
+        if isMinimized { isMinimized = false }
+        finishScrolling()
+        turningPoint = nil
+    }
+
+    func finishScrolling() {
+        if keepsDockExpanded { keepsDockExpanded = false }
+    }
+
+    func update(from previousOffset: CGFloat, to offset: CGFloat) {
+        if offset == 0 {
+            if isMinimized {
+                isMinimized = false
+                keepsDockExpanded = true
+            }
+            turningPoint = nil
+        } else if !isDragging {
+            turningPoint = offset
+        } else if isMinimized {
+            let peak = max(turningPoint ?? previousOffset, offset)
+            if peak - offset >= 16 {
+                isMinimized = false
+                keepsDockExpanded = true
+            }
+            turningPoint = isMinimized ? peak : offset
+        } else {
+            let low = min(turningPoint ?? previousOffset, offset)
+            if offset - low >= 16 { isMinimized = true }
+            turningPoint = isMinimized ? offset : low
+        }
+    }
 }
 
 struct FeedTopButton: View {
-    var floating = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            let icon = Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
+            Image(systemName: "arrow.up.to.line").font(.system(size: 18, weight: .semibold))
                 .frame(width: 46, height: 46).contentShape(Circle())
-            if floating { icon.coboGlass(in: Circle()) } else { icon }
+                .coboGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain).accessibilityLabel("回到顶部").accessibilityHint("滚动到时间线顶部")
         .accessibilityIdentifier("scroll-to-top")
@@ -148,10 +187,6 @@ struct FeedScreen: View {
                     .onChange(of: resumeJump) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
                     }
-                    .onChange(of: reloadRequest) { _, _ in
-                        pager.reset()
-                        Task { await pager.load(first: true, fetch: { try await client.timeline(feed, cursor: $0) }) }
-                    }
                     .task(id: readyPosition?.post.id) {
                         if let position = readyPosition { await resumeTimeline(at: position) }
                     }
@@ -183,15 +218,15 @@ struct FeedScreen: View {
         }
     }
 
-    private var timeline: some View {
+    @ViewBuilder private var timeline: some View {
         let filters = onReading.map { _ in client.library.timelineFilters }
-        return PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
-                         isVisible: filters.map { $0.allows }, pager: pager, fetch: { try await client.timeline(feed, cursor: $0) }) {
+        let list = PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
+                         isVisible: filters.map { $0.allows }, pager: pager, reloadRequest: reloadRequest, fetch: { try await client.timeline(feed, cursor: $0) }) {
             if let homeScrolled {
                 Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
-                    .onAppear { homeScrolled.wrappedValue = false }
-                    .onDisappear { homeScrolled.wrappedValue = true }
+                    .onAppear { if #unavailable(iOS 18) { homeScrolled.wrappedValue = false } }
+                    .onDisappear { if #unavailable(iOS 18) { homeScrolled.wrappedValue = true } }
             }
             if case .user(let author) = feed {
                 ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
@@ -210,6 +245,15 @@ struct FeedScreen: View {
                 PostRow(original: post)
             }
         }.coordinateSpace(.named(TimelineAnchor.viewport)).accessibilityIdentifier("post-list")
+        if #available(iOS 18, *), let homeScrolled {
+            list.onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > 64
+            } action: { _, scrolled in
+                homeScrolled.wrappedValue = scrolled
+            }
+        } else {
+            list
+        }
     }
 }
 
@@ -228,18 +272,15 @@ struct PostRow: View {
                 .lineSpacing(3).accessibilityIdentifier("open-post-" + post.id)
             PostMedia(bodyContent: post.body, postID: post.id)
             if let quote = post.quote { QuoteBlock(quote: quote, limit: 3, postID: post.id) { navigate(.post(post.quotedPost ?? post)) } }
-            VStack(spacing: 6) {
-                Divider()
-                Button { navigate(.post(post)) } label: {
-                    HStack(spacing: 0) {
-                        metric("arrowshape.turn.up.right", post.reposts)
-                        metric("bubble.right", post.comments)
-                        metric(post.liked ? "heart.fill" : "heart", post.likes).foregroundStyle(post.liked ? Color.pink : .secondary)
-                    }.foregroundStyle(.secondary).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
-                    .accessibilityValue("\(post.reposts) 次转发，\(post.comments) 条评论，\(post.likes) 个赞")
-            }
-        }.coboReadingCard()
+            Button { navigate(.post(post)) } label: {
+                HStack(spacing: 0) {
+                    metric("arrowshape.turn.up.right", post.reposts)
+                    metric("bubble.right", post.comments)
+                    metric(post.liked ? "heart.fill" : "heart", post.likes).foregroundStyle(post.liked ? Color.pink : .secondary)
+                }.foregroundStyle(.secondary).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("查看微博互动")
+                .accessibilityValue("\(post.reposts) 次转发，\(post.comments) 条评论，\(post.likes) 个赞")
+        }.coboReadingCard(outlined: false)
         .contextMenu {
             ReadingButton(post: post)
             Button("本地收藏 / 取消收藏", systemImage: "bookmark") { client.bookmark(post) }

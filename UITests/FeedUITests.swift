@@ -3,7 +3,7 @@ import UIKit
 
 final class FeedUITests: XCTestCase {
     private enum VideoFixture { case original, quotedWithPhoto, detailOnlyPoster, brokenPoster }
-    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false, failFirstCommentsRequest: Bool = false, storage: UUID? = nil) -> XCUIApplication {
+    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false, failFirstCommentsRequest: Bool = false, storage: UUID? = nil, appearance: String = "system") -> XCUIApplication {
         let picture = ["url": "https://fixture.invalid/photo.png"]
         let user = ["id": "2", "screen_name": "测试作者"]
         let now = Int(Date.now.timeIntervalSince1970)
@@ -54,7 +54,7 @@ final class FeedUITests: XCTestCase {
         }
         let app = XCUIApplication(); app.launchEnvironment["COBO_UI_RESPONSES"] = String(decoding: try! JSONEncoder().encode(responses), as: UTF8.self)
         if let storage { app.launchEnvironment["COBO_UI_STORAGE"] = storage.uuidString }
-        app.launchArguments = probe ? ["-measure-scroll"] : []; app.launch()
+        app.launchArguments = ["-appearance", appearance] + (probe ? ["-measure-scroll"] : []); app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["open-post-1000"].firstMatch.waitForExistence(timeout: 8))
         return app
     }
@@ -150,17 +150,67 @@ final class FeedUITests: XCTestCase {
         XCTAssertFalse(app.buttons["open-post-900"].exists)
     }
 
+    @MainActor func testNativeChannelSelectionInLightAndDarkAppearance() {
+        for appearance in ["light", "dark"] {
+            let app = fixtureApp(appearance: appearance)
+            let navigation = app.navigationBars["微博"]
+            let recommended = navigation.buttons["推荐"], following = navigation.buttons["关注"]
+            XCTAssertTrue(recommended.isSelected)
+            following.tap()
+            XCTAssertTrue(following.isSelected)
+            XCTAssertTrue(app.staticTexts["需要微博账号"].waitForExistence(timeout: 5))
+            let screenshot = XCTAttachment(screenshot: navigation.screenshot())
+            screenshot.name = "Timeline picker – \(appearance)"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            recommended.tap()
+            XCTAssertTrue(recommended.isSelected)
+            app.terminate()
+        }
+    }
+
     @MainActor func testFeedScrollToTopButtonReturnsToFirstPost() {
         let app = fixtureApp(), firstPost = app.buttons["open-post-1000"]
-        app.collectionViews["post-list"].swipeUp(velocity: .fast)
+        let timeline = app.collectionViews["post-list"], feedTab = app.tabBars.buttons["微博"]
+        let scrollToTop = app.buttons["scroll-to-top"]
+        let collapsible = if #available(iOS 26, *) { UIDevice.current.userInterfaceIdiom == .phone } else { false }
+        let expandedWidth = feedTab.frame.width
+        XCTAssertFalse(scrollToTop.exists)
+        timeline.swipeUp(velocity: .fast)
         let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
-        let scrollToTop = app.buttons["scroll-to-top"]
-        XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
-        if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
-            let feedTab = app.tabBars.buttons["微博"]
-            XCTAssertEqual(scrollToTop.frame.midY, feedTab.frame.midY, accuracy: 4)
+        if collapsible {
+            func assertCollapsedAndAligned(line: UInt = #line) {
+                let aligned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let tab = feedTab.frame
+                    guard tab.width > 0, tab.width < expandedWidth - 8, scrollToTop.exists else { return false }
+                    let button = scrollToTop.frame
+                    return button.minX > tab.maxX && abs(button.midY - tab.midY) <= 4
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [aligned], timeout: 10), .completed,
+                               "Feed tab: \(feedTab.frame), back to top: \(scrollToTop.frame)", line: line)
+            }
+            assertCollapsedAndAligned()
+            timeline.swipeUp(velocity: .fast)
+            timeline.swipeDown(velocity: .slow)
+            let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(feedTab.frame.width - expandedWidth) < 4
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 10), .completed)
+            XCTAssertFalse(firstPost.isHittable)
+            XCTAssertTrue(scrollToTop.waitForNonExistence(timeout: 5))
+            timeline.swipeUp(velocity: .fast)
+            assertCollapsedAndAligned()
         }
+        XCTAssertTrue(scrollToTop.waitForExistence(timeout: 5))
+        let buttonFrame = scrollToTop.frame
+        XCTAssertEqual(buttonFrame.width, 46, accuracy: 4)
+        XCTAssertEqual(buttonFrame.height, 46, accuracy: 4)
+        XCTAssertTrue(scrollToTop.isHittable)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Back to top with collapsed dock"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         scrollToTop.tap()
         let firstPostVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: firstPost)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPostVisible], timeout: 5), .completed)
@@ -180,6 +230,16 @@ final class FeedUITests: XCTestCase {
         let app = fixtureApp(distinctRefresh: true)
         XCUIDevice.shared.press(.home)
         app.activate()
+        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
+    }
+
+    @MainActor func testReturningFromBackgroundDefersRefreshUntilHomeIsVisible() {
+        let app = fixtureApp(distinctRefresh: true)
+        app.tabBars.buttons["我"].tap()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.tabBars.buttons["我"].isSelected)
+        app.tabBars.buttons["微博"].tap()
         XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
     }
 

@@ -153,12 +153,16 @@ actor WeiboAPI {
         }.joined(separator: "&")
     }
 
-    private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil, desktop: Bool = false) async throws -> JSONObject {
+    private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil, desktop: Bool = false, revalidate: Bool = false) async throws -> JSONObject {
         let base = desktop ? URL(string: "https://weibo.com")! : Self.base
         var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { parts.percentEncodedQuery = Self.form(query) }
         let url = parts.url!
         var request = URLRequest(url: url)
+        if revalidate {
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
         if let cookies = cookieStore?.cookies(for: url), !cookies.isEmpty {
             request.setValue(HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], forHTTPHeaderField: "Cookie")
         }
@@ -211,7 +215,7 @@ actor WeiboAPI {
             if case .search = feed {} else { parameters["since_id"] = cursor }
             query = parameters
         }
-        let data = try await request(path, query: query).object("data")
+        let data = try await request(path, query: query, revalidate: cursor == nil && feed.cacheKey != nil).object("data")
         if data["statuses"] as? Bool == false { throw ServiceError.signIn }
         return FeedParser.parse(data, feed: feed, cursor: cursor)
     }
