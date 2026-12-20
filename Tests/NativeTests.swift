@@ -575,6 +575,118 @@ final class NativeTests: XCTestCase {
         try await api.send(.publish, text: "图片", photos: [Data([1, 2, 3])])
         try await api.follow("42", enabled: false)
     }
+
+    @MainActor func testCommentPagingStopsCleanlyAtEndWithoutError() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [CommentPagingContract.self]
+        let api = WeiboAPI(configuration: config)
+
+        let singlePage = Post(["id": "single-six", "mid": "single-six"])!
+        let firstSingle = try await api.comments(singlePage, order: .hot, cursor: nil)
+        XCTAssertEqual(firstSingle.items.count, 6)
+        XCTAssertNil(firstSingle.next)
+
+        let totalReached = Post(["id": "total-six", "mid": "total-six"])!
+        let firstTotal = try await api.comments(totalReached, order: .hot, cursor: nil)
+        XCTAssertEqual(firstTotal.items.count, 6)
+        XCTAssertNil(firstTotal.next)
+
+        let silentEnd = Post(["id": "silent-end", "mid": "silent-end"])!
+        let pager = Pager<Reply>()
+        await pager.load(first: true) { try await api.comments(silentEnd, order: .hot, cursor: $0) }
+        XCTAssertEqual(pager.items.count, 6)
+        XCTAssertEqual(pager.cursor, "600:0")
+        await pager.load(first: false) { try await api.comments(silentEnd, order: .hot, cursor: $0) }
+        XCTAssertEqual(pager.items.count, 6)
+        XCTAssertNil(pager.cursor)
+        XCTAssertNil(pager.error)
+
+        let messageEnd = Post(["id": "msg-end", "mid": "msg-end"])!
+        let noMore = try await api.comments(messageEnd, order: .hot, cursor: "600:0")
+        XCTAssertTrue(noMore.items.isEmpty)
+        XCTAssertNil(noMore.next)
+
+        let fetchFailedEnd = Post(["id": "fetch-fail-end", "mid": "fetch-fail-end"])!
+        let tailEnd = try await api.comments(fetchFailedEnd, order: .hot, cursor: "600:0")
+        XCTAssertTrue(tailEnd.items.isEmpty)
+        XCTAssertNil(tailEnd.next)
+
+        let timeEnd = Post(["id": "time-end", "mid": "time-end"])!
+        let secondTime = try await api.comments(timeEnd, order: .time, cursor: "2")
+        XCTAssertTrue(secondTime.items.isEmpty)
+        XCTAssertNil(secondTime.next)
+
+        let childRoot = Reply(["idstr": "child-end", "user": ["id": "1"]])!
+        let childTail = try await api.replies(to: childRoot, cursor: "100:0")
+        XCTAssertTrue(childTail.items.isEmpty)
+        XCTAssertNil(childTail.next)
+
+        let firstPageFail = Post(["id": "first-fail", "mid": "first-fail"])!
+        do {
+            _ = try await api.comments(firstPageFail, order: .hot, cursor: nil)
+            XCTFail("首屏明确失败时应抛出错误")
+        } catch ServiceError.rejected(let message) {
+            XCTAssertEqual(message, "评论加载失败，请稍后重试。")
+        }
+
+        let authFail = Post(["id": "auth-end", "mid": "auth-end"])!
+        do {
+            _ = try await api.comments(authFail, order: .hot, cursor: "600:0")
+            XCTFail("鉴权失效时不应静默结束")
+        } catch ServiceError.signIn {}
+
+        let serverFail = Post(["id": "server-500", "mid": "server-500"])!
+        do {
+            _ = try await api.comments(serverFail, order: .hot, cursor: "600:0")
+            XCTFail("服务端 500 时不应静默结束")
+        } catch ServiceError.rejected(let message) {
+            XCTAssertEqual(message, "微博返回 HTTP 500。")
+        }
+    }
+}
+
+private final class CommentPagingContract: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let query = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let sixComments: [JSONObject] = (1...6).map { ["idstr": "\($0)", "text": "评论\($0)", "user": ["id": "\($0)", "screen_name": "用户\($0)"]] }
+        var status = 200
+        let json: JSONObject
+        switch (url.path, query["id"] ?? query["cid"] ?? "", query["max_id"] ?? query["page"] ?? "") {
+        case ("/comments/hotflow", "single-six", ""):
+            json = ["ok": 1, "data": ["data": sixComments, "max": 1, "max_id": 999999, "max_id_type": 0]]
+        case ("/comments/hotflow", "total-six", ""):
+            json = ["ok": 1, "data": ["data": sixComments, "total_number": 6, "max": 2, "max_id": 999999, "max_id_type": 0]]
+        case ("/comments/hotflow", "silent-end", ""):
+            json = ["ok": 1, "data": ["data": sixComments, "total_number": 10, "max": 2, "max_id": 600, "max_id_type": 0]]
+        case ("/comments/hotflow", "silent-end", "600"):
+            json = ["ok": 0]
+        case ("/comments/hotflow", "msg-end", "600"):
+            json = ["ok": 0, "msg": "没有更多评论"]
+        case ("/comments/hotflow", "fetch-fail-end", "600"):
+            json = ["ok": 0, "msg": "数据获取失败"]
+        case ("/api/comments/show", "time-end", "2"):
+            json = ["ok": 0]
+        case ("/comments/hotFlowChild", "child-end", "100"):
+            json = ["ok": 0]
+        case ("/comments/hotflow", "first-fail", ""):
+            json = ["ok": 0, "msg": "评论加载失败，请稍后重试。"]
+        case ("/comments/hotflow", "auth-end", "600"):
+            json = ["ok": -100]
+        case ("/comments/hotflow", "server-500", "600"):
+            status = 500
+            json = ["ok": 0]
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class LoginRequestRecorder: WKWebView {

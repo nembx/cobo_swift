@@ -12,15 +12,21 @@ actor ImagePipeline {
     static let shared = ImagePipeline()
     private final class DecodedImages: @unchecked Sendable {
         let cache = NSCache<NSString, UIImage>()
-        init() { cache.totalCostLimit = 48 * 1024 * 1024 }
+        init() { cache.totalCostLimit = 64 * 1024 * 1024 }
+    }
+    private struct InFlight {
+        let task: Task<UIImage, Error>
+        var waiters: Set<Int>
     }
     private let memory = DecodedImages()
     private let session: URLSession
+    private var inFlight: [NSString: InFlight] = [:]
+    private var nextWaiterID = 0
 
     init() {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.httpShouldSetCookies = false
-        config.httpMaximumConnectionsPerHost = 4; config.timeoutIntervalForRequest = 20
+        config.httpMaximumConnectionsPerHost = 6; config.timeoutIntervalForRequest = 20
         config.urlCache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 0)
         session = URLSession(configuration: config)
     }
@@ -31,29 +37,69 @@ actor ImagePipeline {
 
     fileprivate nonisolated func cached(_ request: ImageRequest) -> UIImage? { memory.cache.object(forKey: request.key) }
 
+    nonisolated func cached(url: URL, pixels: Int) -> UIImage? {
+        memory.cache.object(forKey: ImageRequest(url: url, pixels: pixels).key)
+    }
+
     func image(_ url: URL, pixels: Int) async throws -> UIImage {
         let key = ImageRequest(url: url, pixels: pixels).key
         if let cached = memory.cache.object(forKey: key) { return cached }
+        nextWaiterID += 1
+        let waiterID = nextWaiterID
+        let task: Task<UIImage, Error>
+        if var existing = inFlight[key] {
+            existing.waiters.insert(waiterID)
+            inFlight[key] = existing
+            task = existing.task
+        } else {
+            let session = self.session
+            let memory = self.memory
+            let created = Task.detached(priority: .userInitiated) {
+                try await Self.loadImage(url: url, pixels: pixels, key: key, session: session, memory: memory)
+            }
+            inFlight[key] = InFlight(task: created, waiters: [waiterID])
+            task = created
+        }
+        return try await withTaskCancellationHandler {
+            defer { finishWaiter(key: key, waiterID: waiterID, task: task) }
+            return try await task.value
+        } onCancel: {
+            Task { await self.finishWaiter(key: key, waiterID: waiterID, task: task) }
+        }
+    }
+
+    private func finishWaiter(key: NSString, waiterID: Int, task: Task<UIImage, Error>) {
+        guard var entry = inFlight[key], entry.task == task, entry.waiters.remove(waiterID) != nil else { return }
+        if entry.waiters.isEmpty {
+            inFlight.removeValue(forKey: key)
+            entry.task.cancel()
+        } else {
+            inFlight[key] = entry
+        }
+    }
+
+    private static func loadImage(url: URL, pixels: Int, key: NSString, session: URLSession, memory: DecodedImages) async throws -> UIImage {
+        if let cached = memory.cache.object(forKey: key) { return cached }
         #if DEBUG && targetEnvironment(simulator)
         if let fixture = UITestTransport.imageData(for: url) {
-            return try decode(CGImageSourceCreateWithData(fixture as CFData, nil), pixels: pixels, key: key)
+            return try decode(CGImageSourceCreateWithData(fixture as CFData, nil), pixels: pixels, key: key, memory: memory)
         }
         #endif
-        return try await withMediaFile(at: url) { local in
+        return try await fetchMediaFile(at: url, session: session) { local in
             if let cached = memory.cache.object(forKey: key) { return cached }
-            return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key)
+            return try decode(CGImageSourceCreateWithURL(local as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), pixels: pixels, key: key, memory: memory)
         }
     }
 
     func originalForExport(_ url: URL, number: Int) async throws -> OriginalImageExport {
-        try await withMediaFile(at: url) { try OriginalImageExport(copying: $0, number: number) }
+        try await Self.fetchMediaFile(at: url, session: session) { try OriginalImageExport(copying: $0, number: number) }
     }
 
     func liveClip(_ url: URL) async throws -> LiveClip {
-        try await withMediaFile(at: url, referer: "https://weibo.com/") { try LiveClip(copying: $0) }
+        try await Self.fetchMediaFile(at: url, referer: "https://weibo.com/", session: session) { try LiveClip(copying: $0) }
     }
 
-    private func withMediaFile<Result>(at url: URL, referer: String = "https://m.weibo.cn/", read: (URL) throws -> Result) async throws -> Result {
+    private static func fetchMediaFile<Result>(at url: URL, referer: String = "https://m.weibo.cn/", session: URLSession, read: (URL) throws -> Result) async throws -> Result {
         try Task.checkCancellation()
         if url.isFileURL { return try read(url) }
         #if DEBUG && targetEnvironment(simulator)
@@ -71,7 +117,7 @@ actor ImagePipeline {
         return try read(file)
     }
 
-    private func decode(_ source: CGImageSource?, pixels: Int, key: NSString) throws -> UIImage {
+    private static func decode(_ source: CGImageSource?, pixels: Int, key: NSString, memory: DecodedImages) throws -> UIImage {
         guard let source, let cg = Self.thumbnail(source, pixels: pixels) else { throw ServiceError.invalid }
         let image = UIImage(cgImage: cg); memory.cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         return image
@@ -92,23 +138,30 @@ struct RemoteImage: View {
         let request = url.map { ImageRequest(url: $0, pixels: pixels) }
         let matching = result?.request == request ? result : nil
         let loaded = matching?.image ?? request.flatMap(ImagePipeline.shared.cached)
-        GeometryReader { geometry in
-            ZStack {
-                Color(uiColor: .secondarySystemFill)
+        Color(uiColor: .secondarySystemFill)
+            .overlay {
                 if let loaded {
                     Image(uiImage: loaded).resizable().scaledToFill()
-                } else { Image(systemName: matching != nil && symbol == "photo" ? "photo.badge.exclamationmark" : symbol).foregroundStyle(.secondary) }
+                } else {
+                    Image(systemName: matching != nil && symbol == "photo" ? "photo.badge.exclamationmark" : symbol)
+                        .foregroundStyle(.secondary)
+                        .task(id: request) {
+                            guard let request else { return }
+                            if let cached = ImagePipeline.shared.cached(request) {
+                                result = (request, cached)
+                                return
+                            }
+                            do {
+                                let image = try await ImagePipeline.shared.image(request.url, pixels: request.pixels)
+                                try Task.checkCancellation()
+                                result = (request, image)
+                            } catch {
+                                if !Task.isCancelled { result = (request, nil) }
+                            }
+                        }
+                }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-        }
-        .task(id: request) {
-            guard let request else { result = nil; return }
-            if result?.request == request, result?.image != nil { return }
-            do {
-                let image = try await ImagePipeline.shared.image(request.url, pixels: request.pixels)
-                try Task.checkCancellation(); result = (request, image)
-            } catch { if !Task.isCancelled { result = (request, nil) } }
-        }
+            .clipped()
     }
 }
 

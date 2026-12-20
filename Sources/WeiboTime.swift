@@ -28,13 +28,26 @@ struct WeiboTime: Codable, Hashable {
     init(from decoder: Decoder) throws { self.init(try decoder.singleValueContainer().decode(String.self)) }
     func encode(to encoder: Encoder) throws { var container = encoder.singleValueContainer(); try container.encode(raw) }
 
+    private static let gregorianCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        return calendar
+    }()
+
     func label(at now: Date = .now, timeZone: TimeZone = .autoupdatingCurrent) -> String {
         guard let date else { return raw }
         let age = now.timeIntervalSince(date)
         if age < 60 { return "刚刚" }
         if age < 3600 { return "\(Int(age / 60))分钟前" }
         if age < 86400 { return "\(Int(age / 3600))小时前" }
-        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
+        let calendar: Calendar
+        if timeZone == .autoupdatingCurrent {
+            calendar = Self.gregorianCalendar
+        } else {
+            var custom = Calendar(identifier: .gregorian)
+            custom.timeZone = timeZone
+            calendar = custom
+        }
         let year = calendar.component(.year, from: date)
         let day = String(format: "%02d-%02d", calendar.component(.month, from: date), calendar.component(.day, from: date))
         return year == calendar.component(.year, from: now) ? day : "\(year)-\(day)"

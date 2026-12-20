@@ -77,9 +77,8 @@ struct CoboTabShell: View {
     @State private var manualRefresh = 0
     @State private var needsForegroundRefresh = false
     @State private var dockScroll = HomeDockScroll()
-    @State private var feedScrolled = false
+    @State private var overlayState = HomeOverlayState()
     @State private var topRequest = 0
-    @State private var barMetrics = TabBarOverlayMetrics()
     @State private var feedTapDeadline: ContinuousClock.Instant?
 
     private var isHomeFeed: Bool { selection == .feed && feedPath.isEmpty }
@@ -87,10 +86,6 @@ struct CoboTabShell: View {
     private var dockMinimizes: Bool {
         if #available(iOS 26, *) { return UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .compact }
         return false
-    }
-
-    private var showFloatingTopButton: Bool {
-        isHomeFeed && dockMinimizes && feedScrolled && barMetrics.isMinimized && barMetrics.diameter > 0
     }
 
     private var items: [DockItem] {
@@ -105,26 +100,23 @@ struct CoboTabShell: View {
                 TabBarBridge(
                     isFeedSelected: selection == .feed,
                     isHomeFeed: isHomeFeed,
+                    keepsDockExpanded: dockScroll.keepsDockExpanded,
                     feedTabTitle: DockItem.feed.title,
                     feedTabIndex: items.firstIndex(of: .feed) ?? 0,
                     tabCount: items.count,
-                    onFeedTap: handleFeedTabTap,
-                    onMetricsChange: { metrics in
-                        if barMetrics != metrics { barMetrics = metrics }
-                    }
+                    overlayState: overlayState,
+                    onFeedTap: handleFeedTabTap
                 )
                 .allowsHitTesting(false)
             }
             .overlay {
-                if #available(iOS 26, *), showFloatingTopButton {
-                    GeometryReader { proxy in
-                        let frame = proxy.frame(in: .global)
-                        let x = frame.width - barMetrics.trailingInset - barMetrics.diameter / 2
-                        let y = barMetrics.midY - frame.minY
-                        FeedTopButton(diameter: barMetrics.diameter) { topRequest += 1 }
-                            .position(x: x, y: y)
-                    }
-                    .ignoresSafeArea()
+                if #available(iOS 26, *) {
+                    FloatingTopButtonOverlay(
+                        state: overlayState,
+                        isHomeFeed: isHomeFeed,
+                        dockMinimizes: dockMinimizes,
+                        action: { topRequest += 1 }
+                    )
                 }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -192,7 +184,7 @@ struct CoboTabShell: View {
             NavRoot(path: $feedPath) {
                 HomeScreen(foregroundReload: foregroundReload, manualRefresh: manualRefresh,
                            dockScroll: dockScroll, dockMinimizes: dockMinimizes,
-                           feedScrolled: $feedScrolled, topRequest: $topRequest)
+                           overlayState: overlayState, topRequest: $topRequest)
             }
         case .profile: NavRoot(path: $profilePath) { AccountScreen() }
         case .discover: NavRoot(path: $discoverPath) { DiscoverScreen() }
@@ -201,21 +193,58 @@ struct CoboTabShell: View {
     }
 }
 
-private struct TabBarOverlayMetrics: Equatable {
+struct TabBarOverlayMetrics: Equatable {
     var midY: CGFloat = 0
     var diameter: CGFloat = 0
     var trailingInset: CGFloat = 20
     var isMinimized = false
 }
 
+@Observable @MainActor
+final class HomeOverlayState {
+    var feedScrolled = false
+    var barMetrics = TabBarOverlayMetrics()
+}
+
+@available(iOS 26, *)
+private struct FloatingTopButtonOverlay: View {
+    let state: HomeOverlayState
+    let isHomeFeed: Bool
+    let dockMinimizes: Bool
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isVisible: Bool {
+        isHomeFeed && dockMinimizes && state.feedScrolled && state.barMetrics.isMinimized && state.barMetrics.diameter > 0
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if isVisible {
+                let frame = proxy.frame(in: .global)
+                let metrics = state.barMetrics
+                let x = frame.width - metrics.trailingInset - metrics.diameter / 2
+                let y = metrics.midY - frame.minY
+                FeedTopButton(diameter: metrics.diameter, action: action)
+                    .position(x: x, y: y)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(isVisible)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isVisible)
+    }
+}
+
 private struct TabBarBridge: UIViewControllerRepresentable {
     let isFeedSelected: Bool
     let isHomeFeed: Bool
+    let keepsDockExpanded: Bool
     let feedTabTitle: String
     let feedTabIndex: Int
     let tabCount: Int
+    let overlayState: HomeOverlayState
     let onFeedTap: () -> Void
-    let onMetricsChange: (TabBarOverlayMetrics) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -223,7 +252,7 @@ private struct TabBarBridge: UIViewControllerRepresentable {
         let controller = ProbeController()
         controller.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.attachIfNeeded(from: $0)
-            coordinator?.refreshMetrics()
+            coordinator?.scheduleRefresh(resyncSubviews: true)
         }
         return controller
     }
@@ -231,7 +260,7 @@ private struct TabBarBridge: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: ProbeController, context: Context) {
         context.coordinator.parent = self
         context.coordinator.attachIfNeeded(from: uiViewController)
-        context.coordinator.refreshMetrics()
+        context.coordinator.scheduleRefresh()
     }
 
     static func dismantleUIViewController(_ uiViewController: ProbeController, coordinator: Coordinator) {
@@ -259,11 +288,17 @@ private struct TabBarBridge: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private enum SteadyBarState { case expanded, minimized }
+
         var parent: TabBarBridge
         private weak var tabBar: UITabBar?
         private var tapObserver: TabBarTapObserver?
-        private var displayLink: CADisplayLink?
+        private var barObservations: [NSKeyValueObservation] = []
+        private var subviewObservations: [NSKeyValueObservation] = []
+        private var steadyState: SteadyBarState = .expanded
         private var lastMetrics = TabBarOverlayMetrics()
+        private var refreshScheduled = false
+        private var needsSubviewResync = false
 
         init(_ parent: TabBarBridge) { self.parent = parent }
 
@@ -283,25 +318,76 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                 observer.delegate = self
                 found.addGestureRecognizer(observer)
                 tapObserver = observer
-                let link = CADisplayLink(target: self, selector: #selector(tick))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 60, preferred: 30)
-                link.add(to: .main, forMode: .common)
-                displayLink = link
+                barObservations = [
+                    found.layer.observe(\.sublayers, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh(resyncSubviews: true)
+                    },
+                    found.layer.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh()
+                    }
+                ]
+                observePlatterSubviews(of: found)
+                scheduleRefresh()
             }
         }
 
         func detach() {
+            barObservations.forEach { $0.invalidate() }
+            barObservations.removeAll()
+            subviewObservations.forEach { $0.invalidate() }
+            subviewObservations.removeAll()
             if let tapObserver, let tabBar {
                 tabBar.removeGestureRecognizer(tapObserver)
             }
             tapObserver = nil
-            displayLink?.invalidate()
-            displayLink = nil
             tabBar = nil
         }
 
-        @objc private func tick() {
-            refreshMetrics()
+        private func observePlatterSubviews(of tabBar: UITabBar) {
+            subviewObservations.forEach { $0.invalidate() }
+            subviewObservations.removeAll()
+            let targets = tabBar.subviews.count == 1 ? (tabBar.subviews + tabBar.subviews[0].subviews) : tabBar.subviews
+            for child in targets {
+                let layer = child.layer
+                subviewObservations.append(layer.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                    self?.scheduleRefresh()
+                })
+                subviewObservations.append(layer.observe(\.opacity, options: [.new]) { [weak self] _, _ in
+                    self?.scheduleRefresh()
+                })
+                subviewObservations.append(layer.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                    self?.scheduleRefresh()
+                })
+                subviewObservations.append(layer.observe(\.position, options: [.new]) { [weak self] _, _ in
+                    self?.scheduleRefresh()
+                })
+                if tabBar.subviews.count == 1 && child.superview === tabBar {
+                    subviewObservations.append(layer.observe(\.sublayers, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh(resyncSubviews: true)
+                    })
+                }
+            }
+        }
+
+        func scheduleRefresh(resyncSubviews: Bool = false) {
+            if !Thread.isMainThread {
+                DispatchQueue.main.async { [weak self] in
+                    self?.scheduleRefresh(resyncSubviews: resyncSubviews)
+                }
+                return
+            }
+            if resyncSubviews { needsSubviewResync = true }
+            guard !refreshScheduled else { return }
+            refreshScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.refreshScheduled = false
+                if self.needsSubviewResync {
+                    self.needsSubviewResync = false
+                    if let tabBar = self.tabBar { self.observePlatterSubviews(of: tabBar) }
+                }
+                self.refreshMetrics()
+            }
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -318,9 +404,10 @@ private struct TabBarBridge: UIViewControllerRepresentable {
         }
 
         private func feedTabRect(in tabBar: UITabBar, window: UIWindow) -> CGRect? {
+            let platters = visiblePlatters(in: tabBar, window: window)
             if let label = findVisibleLabel(in: tabBar, text: parent.feedTabTitle) {
                 let labelRect = label.convert(label.bounds, to: window)
-                if let expanded = expandedPlatterRect(in: tabBar, window: window), parent.tabCount > 0 {
+                if let expanded = platters.expanded, parent.tabCount > 0 {
                     let segmentWidth = expanded.width / CGFloat(parent.tabCount)
                     return CGRect(
                         x: labelRect.midX - segmentWidth / 2,
@@ -331,7 +418,7 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                 }
                 return labelRect.insetBy(dx: -24, dy: -24)
             }
-            if let expanded = expandedPlatterRect(in: tabBar, window: window), parent.tabCount > 0 {
+            if let expanded = platters.expanded, parent.tabCount > 0 {
                 let segmentWidth = expanded.width / CGFloat(parent.tabCount)
                 return CGRect(
                     x: expanded.minX + segmentWidth * CGFloat(parent.feedTabIndex),
@@ -340,7 +427,7 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                     height: expanded.height
                 )
             }
-            if let compact = compactPillRect(in: tabBar, window: window) {
+            if let compact = platters.compact {
                 return compact
             }
             let barRect = tabBar.convert(tabBar.bounds, to: window)
@@ -359,23 +446,39 @@ private struct TabBarBridge: UIViewControllerRepresentable {
             let barRect = tabBar.convert(tabBar.bounds, to: window)
             guard barRect.width > 0, barRect.height > 0 else { return }
 
-            let contentRect = visibleContentBounds(in: tabBar, window: window)
-            let isMinimized = !contentRect.isNull && contentRect.width < window.bounds.width * 0.3
+            let platters = visiblePlatters(in: tabBar, window: window)
+            let isMinimized: Bool
+            switch (platters.compact, platters.expanded) {
+            case (.some, nil):
+                steadyState = .minimized
+                isMinimized = true
+            case (nil, .some):
+                steadyState = .expanded
+                isMinimized = false
+            case (.some, .some):
+                // Both platters are briefly visible during the system collapse/expand morph.
+                // Commit immediately to the target state instead of waiting for the old platter to hide.
+                isMinimized = !parent.keepsDockExpanded && steadyState == .expanded
+            case (nil, nil):
+                let contentRect = visibleContentBounds(in: tabBar, window: window)
+                isMinimized = !contentRect.isNull && contentRect.width < window.bounds.width * 0.3
+                steadyState = isMinimized ? .minimized : .expanded
+            }
 
             let metrics: TabBarOverlayMetrics
             if isMinimized {
-                let pillRect = compactPillRect(in: tabBar, window: window, containing: CGPoint(x: contentRect.midX, y: contentRect.midY))
                 let visualDiameter: CGFloat
                 let midY: CGFloat
                 let trailingInset: CGFloat
-                if let pillRect {
+                if let pillRect = platters.compact {
                     visualDiameter = min(max(min(pillRect.width, pillRect.height), 44), 50)
                     midY = pillRect.midY
                     trailingInset = max(16, min(pillRect.minX, 36))
                 } else {
+                    let contentRect = visibleContentBounds(in: tabBar, window: window)
                     visualDiameter = 49
-                    midY = contentRect.midY
-                    trailingInset = max(16, min(contentRect.midX - visualDiameter / 2, 36))
+                    midY = contentRect.isNull ? barRect.midY : contentRect.midY
+                    trailingInset = contentRect.isNull ? 24 : max(16, min(contentRect.midX - visualDiameter / 2, 36))
                 }
                 metrics = TabBarOverlayMetrics(
                     midY: midY.rounded(),
@@ -394,11 +497,49 @@ private struct TabBarBridge: UIViewControllerRepresentable {
 
             if metrics != lastMetrics {
                 lastMetrics = metrics
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.parent.onMetricsChange(metrics)
+                let state = parent.overlayState
+                MainActor.assumeIsolated {
+                    if state.barMetrics != metrics { state.barMetrics = metrics }
                 }
             }
+        }
+
+        private func visiblePlatters(in tabBar: UITabBar, window: UIWindow) -> (compact: CGRect?, expanded: CGRect?) {
+            let screenWidth = window.bounds.width
+            let minMidY = window.bounds.height * 0.7
+            var compact: CGRect?
+            var expanded: CGRect?
+
+            func scan(_ views: [UIView]) {
+                for view in views {
+                    guard !view.isHidden, view.alpha > 0.05 else { continue }
+                    let rect = view.convert(view.bounds, to: window)
+                    guard rect.width >= 40, rect.width < screenWidth - 8,
+                          rect.height >= 40, rect.height <= 74,
+                          rect.midY > minMidY else { continue }
+                    if rect.width <= 90, rect.minX < screenWidth * 0.35 {
+                        if let existing = compact {
+                            if rect.width * rect.height < existing.width * existing.height { compact = rect }
+                        } else {
+                            compact = rect
+                        }
+                    } else if rect.width >= screenWidth * 0.45, rect.height >= 44 {
+                        if let existing = expanded {
+                            if rect.width > existing.width { expanded = rect }
+                        } else {
+                            expanded = rect
+                        }
+                    }
+                }
+            }
+
+            scan(tabBar.subviews)
+            if compact == nil && expanded == nil {
+                for child in tabBar.subviews where !child.isHidden && child.alpha > 0.05 {
+                    scan(child.subviews)
+                }
+            }
+            return (compact, expanded)
         }
 
         private func findTabBar(from controller: UIViewController) -> UITabBar? {
@@ -450,45 +591,6 @@ private struct TabBarBridge: UIViewControllerRepresentable {
             }
             for child in view.subviews {
                 collectVisibleContent(in: child, window: window, barRect: barRect, into: &union)
-            }
-        }
-
-        private func expandedPlatterRect(in tabBar: UITabBar, window: UIWindow) -> CGRect? {
-            let screenWidth = window.bounds.width
-            var candidates: [CGRect] = []
-            collectPillCandidates(in: tabBar, window: window, screenWidth: screenWidth, into: &candidates)
-            return candidates
-                .filter { $0.width >= screenWidth * 0.45 && $0.height >= 44 && $0.height <= 74 }
-                .max(by: { $0.width < $1.width })
-        }
-
-        private func compactPillRect(in tabBar: UITabBar, window: UIWindow, containing point: CGPoint? = nil) -> CGRect? {
-            let screenWidth = window.bounds.width
-            var candidates: [CGRect] = []
-            collectPillCandidates(in: tabBar, window: window, screenWidth: screenWidth, into: &candidates)
-            let compact = candidates.filter {
-                $0.width >= 40 && $0.width <= 90 && $0.height >= 40 && $0.height <= 74 && $0.minX < screenWidth * 0.35
-            }
-            if let point {
-                let containing = compact.filter { $0.insetBy(dx: -4, dy: -4).contains(point) }
-                if let best = containing.min(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
-                    return best
-                }
-            }
-            return compact.min(by: { ($0.width * $0.height) < ($1.width * $1.height) })
-        }
-
-        private func collectPillCandidates(in view: UIView, window: UIWindow, screenWidth: CGFloat, into list: inout [CGRect]) {
-            guard !view.isHidden, view.alpha > 0.05 else { return }
-            let rect = view.convert(view.bounds, to: window)
-            if rect.width >= 40, rect.width < screenWidth - 16, rect.height >= 40, rect.height <= 74, rect.midY > window.bounds.height * 0.7 {
-                let typeName = String(describing: type(of: view))
-                if typeName.contains("Platter") || typeName.contains("Backdrop") || typeName.contains("Glass") || view.layer.cornerRadius >= 18 {
-                    list.append(rect)
-                }
-            }
-            for child in view.subviews {
-                collectPillCandidates(in: child, window: window, screenWidth: screenWidth, into: &list)
             }
         }
     }

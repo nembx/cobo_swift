@@ -153,7 +153,12 @@ actor WeiboAPI {
         }.joined(separator: "&")
     }
 
-    private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil, desktop: Bool = false, revalidate: Bool = false) async throws -> JSONObject {
+    private static func isNoContentMessage(_ reason: String) -> Bool {
+        guard !reason.contains("登录"), !reason.contains("验证") else { return false }
+        return ["还没有内容", "还没有收到", "还没有评论", "还没有转发", "暂无", "没有更多", "已无更多", "没有内容", "没有数据"].contains { reason.contains($0) }
+    }
+
+    private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil, desktop: Bool = false, revalidate: Bool = false, allowSilentEmpty: Bool = false) async throws -> JSONObject {
         let base = desktop ? URL(string: "https://weibo.com")! : Self.base
         var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { parts.percentEncodedQuery = Self.form(query) }
@@ -186,9 +191,16 @@ actor WeiboAPI {
         guard let json = try? JSONSerialization.jsonObject(with: bytes) as? JSONObject else { throw ServiceError.invalid }
         if json.string("ok") == "-100" { throw ServiceError.signIn }
         if let ok = json["ok"], String(describing: ok) != "1" {
-            let reason = json.string("msg").nonempty ?? json.string("message").nonempty ?? "微博拒绝了这次请求。"
-            if body == nil && (reason.contains("还没有内容") || reason.contains("暂无")) { return desktop ? ["statuses": [JSONObject]()] : ["data": JSONObject()] }
-            throw ServiceError.rejected(reason)
+            let rawReason = json.string("msg").nonempty ?? json.string("message").nonempty
+            if body == nil {
+                if let rawReason, Self.isNoContentMessage(rawReason) {
+                    return desktop ? ["statuses": [JSONObject]()] : ["data": JSONObject()]
+                }
+                if rawReason == nil && allowSilentEmpty {
+                    return desktop ? ["statuses": [JSONObject]()] : ["data": JSONObject()]
+                }
+            }
+            throw ServiceError.rejected(rawReason ?? "微博拒绝了这次请求。")
         }
         return json
     }
@@ -293,6 +305,20 @@ actor WeiboAPI {
         guard let fresh = Post(data) else { throw ServiceError.invalid }; rememberMedia(fresh); return fresh
     }
 
+    private static func isEndOfCommentsError(_ reason: String) -> Bool {
+        guard !reason.hasPrefix("微博返回 HTTP "), !reason.contains("登录"), !reason.contains("验证") else { return false }
+        return isNoContentMessage(reason) || reason.contains("数据获取失败") || reason.contains("不存在")
+    }
+
+    private static func reachedEndOnFirstPage(_ json: JSONObject, itemCount: Int) -> Bool {
+        if json["max"] != nil, json.int("max") <= 1 { return true }
+        if json["total_number"] != nil {
+            let total = json.int("total_number")
+            if total <= 0 || itemCount >= total { return true }
+        }
+        return false
+    }
+
     func comments(_ post: Post, order: CommentOrder, cursor: String?) async throws -> Page<Reply> {
         var params = ["id": post.id], path = "api/comments/show"
         if order == .hot {
@@ -300,8 +326,17 @@ actor WeiboAPI {
             let parts = cursor?.components(separatedBy: ":") ?? []
             params["max_id"] = parts.first; params["max_id_type"] = parts.last ?? "0"
         } else { params["page"] = cursor ?? "1" }
-        let data = try await request(path, query: params).object("data")
+        let data: JSONObject
+        do {
+            data = try await request(path, query: params, allowSilentEmpty: true).object("data")
+        } catch ServiceError.rejected(let reason) where cursor != nil && Self.isEndOfCommentsError(reason) {
+            return Page(items: [], next: nil)
+        }
         let items = data.objects("data").compactMap(Reply.init), page = Int(cursor ?? "1") ?? 1
+        guard !items.isEmpty else { return Page(items: [], next: nil) }
+        if cursor == nil, Self.reachedEndOnFirstPage(data, itemCount: items.count) {
+            return Page(items: items, next: nil)
+        }
         let next = order == .hot ? Self.hotCursor(data) : (page < data.int("max") ? String(page + 1) : nil)
         return Page(items: items, next: next != cursor ? next : nil)
     }
@@ -316,21 +351,42 @@ actor WeiboAPI {
     }
 
     private static func hotCursor(_ json: JSONObject) -> String? {
-        json.string("max_id").cursor.map { $0 + ":" + (json.string("max_id_type").nonempty ?? "0") }
+        guard let raw = json.string("max_id").cursor else { return nil }
+        if let numeric = Int64(raw), numeric <= 0 { return nil }
+        return raw + ":" + (json.string("max_id_type").nonempty ?? "0")
     }
 
     func replies(to root: Reply, cursor: String?) async throws -> Page<Reply> {
         let parts = cursor?.components(separatedBy: ":") ?? []
-        let json = try await request("comments/hotFlowChild", query: ["cid": root.id, "max_id": parts.first ?? "0", "max_id_type": parts.last ?? "0"])
-        let items = json.objects("data").compactMap(Reply.init), next = Self.hotCursor(json)
+        let json: JSONObject
+        do {
+            json = try await request("comments/hotFlowChild", query: ["cid": root.id, "max_id": parts.first ?? "0", "max_id_type": parts.last ?? "0"], allowSilentEmpty: true)
+        } catch ServiceError.rejected(let reason) where cursor != nil && Self.isEndOfCommentsError(reason) {
+            return Page(items: [], next: nil)
+        }
+        let items = json.objects("data").compactMap(Reply.init)
+        guard !items.isEmpty else { return Page(items: [], next: nil) }
+        if cursor == nil, Self.reachedEndOnFirstPage(json, itemCount: items.count) {
+            return Page(items: items, next: nil)
+        }
+        let next = Self.hotCursor(json)
         return Page(items: items, next: next == cursor ? nil : next)
     }
 
     func reposts(of post: Post, cursor: String?) async throws -> Page<Post> {
         let page = Int(cursor ?? "1") ?? 1
-        let data = try await request("api/statuses/repostTimeline", query: ["id": post.id, "page": String(page)]).object("data")
+        let data: JSONObject
+        do {
+            data = try await request("api/statuses/repostTimeline", query: ["id": post.id, "page": String(page)], allowSilentEmpty: true).object("data")
+        } catch ServiceError.rejected(let reason) where cursor != nil && Self.isEndOfCommentsError(reason) {
+            return Page(items: [], next: nil)
+        }
         let items = data.objects("data").compactMap(Post.init)
-        return Page(items: items, next: !items.isEmpty && page < data.int("max") ? String(page + 1) : nil)
+        guard !items.isEmpty else { return Page(items: [], next: nil) }
+        if cursor == nil, Self.reachedEndOnFirstPage(data, itemCount: items.count) {
+            return Page(items: items, next: nil)
+        }
+        return Page(items: items, next: page < data.int("max") ? String(page + 1) : nil)
     }
 
     func inbox(_ cursor: String?) async throws -> Page<Conversation> {

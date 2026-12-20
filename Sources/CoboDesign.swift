@@ -53,22 +53,23 @@ private struct ReadingCardSurface: ViewModifier {
         content
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CoboDesign.surface, in: outline)
-            .overlay {
-                if outlined {
-                    outline.strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08),
-                        lineWidth: 0.5
-                    )
-                    .allowsHitTesting(false)
+            .background {
+                ZStack {
+                    if colorScheme == .dark {
+                        outline.fill(CoboDesign.surface)
+                    } else {
+                        outline
+                            .fill(CoboDesign.surface)
+                            .shadow(color: Color.black.opacity(0.04), radius: 2, x: 0, y: 1)
+                    }
+                    if outlined {
+                        outline.strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                    }
                 }
             }
-            .shadow(
-                color: colorScheme == .dark ? .clear : Color.black.opacity(0.04),
-                radius: 2,
-                x: 0,
-                y: 1
-            )
     }
 }
 

@@ -88,6 +88,8 @@ struct TimelineFilters: Codable {
     var posts: [String: String] = [:], authors: [String: String] = [:]
     var keywords: [String] = []
 
+    var isEmpty: Bool { posts.isEmpty && authors.isEmpty && keywords.isEmpty }
+
     func allows(_ post: Post) -> Bool {
         guard posts[post.id] == nil, authors[post.body.author.id] == nil else { return false }
         if let quote = post.quote, authors[quote.author.id] != nil { return false }
@@ -153,6 +155,8 @@ final class Client {
     private let defaults: UserDefaults
     private static let receiptKey = "verifiedMobileSession"
     private var revision = 0
+    @ObservationIgnored private var pendingTimelinePosition: (key: String, position: TimelinePosition)?
+    @ObservationIgnored private var timelinePositionWriter: Task<Void, Never>?
     var signedIn: Bool { uid != nil }
 
     init(webStore: WKWebsiteDataStore? = nil, defaults: UserDefaults = .standard, disk: LibraryDisk = LibraryDisk(), snapshots: FeedCache = FeedCache(), makeAPI: @escaping () -> WeiboAPI = { WeiboAPI() }) {
@@ -236,13 +240,25 @@ final class Client {
     private var timelinePositionKey: String { "timeline.position." + (uid ?? "guest") }
 
     func lastTimelinePosition() -> TimelinePosition? {
-        guard let data = defaults.data(forKey: timelinePositionKey) else { return nil }
+        let key = timelinePositionKey
+        if let pending = pendingTimelinePosition, pending.key == key { return pending.position }
+        guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(TimelinePosition.self, from: data)
     }
 
     func rememberTimelinePosition(_ post: Post, in feed: Feed) {
-        guard ready, let channel = feed.cacheKey, let data = try? JSONEncoder().encode(TimelinePosition(channel: channel, post: post)) else { return }
-        defaults.set(data, forKey: timelinePositionKey)
+        guard ready, let channel = feed.cacheKey else { return }
+        let key = timelinePositionKey
+        let position = TimelinePosition(channel: channel, post: post)
+        pendingTimelinePosition = (key, position)
+        timelinePositionWriter?.cancel()
+        timelinePositionWriter = Task { [weak self] in
+            let data = await Task.detached(priority: .utility) {
+                try? JSONEncoder().encode(position)
+            }.value
+            guard !Task.isCancelled, let self, let data else { return }
+            self.defaults.set(data, forKey: key)
+        }
     }
 
     func updateTimelineFilters(_ update: (inout TimelineFilters) -> Void) {

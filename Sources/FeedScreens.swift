@@ -2,6 +2,43 @@ import SwiftUI
 
 private enum TimelineAnchor: Hashable, Sendable { case top, viewport }
 
+@MainActor
+private final class TimelineReadingTracker {
+    var activeChannel: Feed = .recommended
+    var browsedChannel: Feed?
+    var lastRecordedID: String?
+    var lastChannelSwitch: ContinuousClock.Instant?
+
+    func markInteracting(in channel: Feed) {
+        if browsedChannel != channel { browsedChannel = channel }
+    }
+
+    func reset(for channel: Feed) {
+        activeChannel = channel
+        browsedChannel = nil
+        lastRecordedID = nil
+        lastChannelSwitch = .now
+    }
+
+    func record(_ post: Post, in channel: Feed, client: Client) {
+        guard activeChannel == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
+        lastRecordedID = post.id
+        client.rememberTimelinePosition(post, in: channel)
+    }
+}
+
+private struct LegacyFeedTopOverlay: View {
+    let state: HomeOverlayState
+    let action: () -> Void
+
+    var body: some View {
+        if state.feedScrolled {
+            FeedTopButton(action: action)
+                .padding(.trailing, 16).padding(.bottom, 10)
+        }
+    }
+}
+
 struct HomeScreen: View {
     @Environment(Client.self) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -11,7 +48,7 @@ struct HomeScreen: View {
     let manualRefresh: Int
     let dockScroll: HomeDockScroll
     let dockMinimizes: Bool
-    @Binding var feedScrolled: Bool
+    let overlayState: HomeOverlayState
     @Binding var topRequest: Int
     @State private var recommendedPager = Pager<Post>()
     @State private var followingPager = Pager<Post>()
@@ -22,9 +59,7 @@ struct HomeScreen: View {
     @State private var offeredPosition: TimelinePosition?
     @State private var resumeRequest: TimelinePosition?
     @State private var loadedPosition = false
-    @State private var browsedChannel: Feed?
-    @State private var lastRecordedID: String?
-    @State private var lastChannelSwitch: ContinuousClock.Instant?
+    @State private var readingTracker = TimelineReadingTracker()
 
     private func reloadActiveChannel(manual: Bool) {
         if manual {
@@ -39,25 +74,24 @@ struct HomeScreen: View {
         let channelPager = channel == .recommended ? recommendedPager : followingPager
         let channelForegroundReload = channel == .recommended ? recommendedForegroundReload : followingForegroundReload
         let channelManualReload = channel == .recommended ? recommendedManualReload : followingManualReload
-        let scrolled = Binding(get: { feedScrolled }, set: { if feed == channel { feedScrolled = $0 } })
+        let tracker = readingTracker
         let timeline = FeedScreen(
             feed: channel,
             externalPager: channelPager,
             topRequest: topRequest,
             reloadRequest: channelForegroundReload,
             manualReloadRequest: channelManualReload,
-            homeScrolled: scrolled,
+            overlayState: overlayState,
+            isActiveChannel: { tracker.activeChannel == channel },
             resume: $resumeRequest,
             onReading: { post in
-                guard feed == channel, browsedChannel == channel, lastRecordedID != post.id else { return }
-                lastRecordedID = post.id
-                client.rememberTimelinePosition(post, in: channel)
+                tracker.record(post, in: channel, client: client)
             }
         ).id(channel).environment(\.defaultMinListRowHeight, 1)
         Group {
             if #available(iOS 18, *) {
                 timeline.onScrollPhaseChange { _, phase in
-                    if phase == .interacting { browsedChannel = channel }
+                    if phase == .interacting { tracker.markInteracting(in: channel) }
                     if dockMinimizes {
                         dockScroll.isDragging = phase == .interacting
                         if phase == .idle { dockScroll.finishScrolling() }
@@ -72,11 +106,12 @@ struct HomeScreen: View {
             } else {
                 timeline.simultaneousGesture(DragGesture(minimumDistance: 16)
                     .onChanged { value in
-                        if abs(value.translation.height) > abs(value.translation.width), browsedChannel != channel { browsedChannel = channel }
+                        if abs(value.translation.height) > abs(value.translation.width) { tracker.markInteracting(in: channel) }
                     })
             }
         }
         .onAppear {
+            readingTracker.activeChannel = feed
             guard !loadedPosition else { return }
             loadedPosition = true
             offeredPosition = client.lastTimelinePosition()
@@ -88,8 +123,8 @@ struct HomeScreen: View {
             reloadActiveChannel(manual: true)
         }
         .onChange(of: feed) {
-            lastChannelSwitch = .now
-            feedScrolled = false; browsedChannel = nil; lastRecordedID = nil
+            readingTracker.reset(for: feed)
+            if overlayState.feedScrolled { overlayState.feedScrolled = false }
             dockScroll.reset()
             if resumeRequest?.feed != feed { resumeRequest = nil }
         }
@@ -97,9 +132,8 @@ struct HomeScreen: View {
         .navigationTitle("微博").navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottomTrailing) {
             if ProcessInfo.processInfo.arguments.contains("-measure-scroll") { ScrollProbe().frame(width: 2, height: 2) }
-            if feedScrolled && !dockMinimizes {
-                FeedTopButton { topRequest += 1 }
-                    .padding(.trailing, 16).padding(.bottom, 10)
+            if !dockMinimizes {
+                LegacyFeedTopOverlay(state: overlayState) { topRequest += 1 }
             }
         }
         .toolbar {
@@ -140,7 +174,7 @@ struct HomeScreen: View {
                 .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
                     let tapped: Feed = value.location.x < 96 ? .recommended : .following
                     guard tapped == feed else { return }
-                    if let lastChannelSwitch, lastChannelSwitch.duration(to: .now) < .milliseconds(400) { return }
+                    if let lastSwitch = readingTracker.lastChannelSwitch, lastSwitch.duration(to: .now) < .milliseconds(400) { return }
                     reloadActiveChannel(manual: true)
                 })
         }
@@ -149,7 +183,7 @@ struct HomeScreen: View {
 
 @Observable final class HomeDockScroll {
     @ObservationIgnored var isDragging = false
-    private(set) var isMinimized = false
+    @ObservationIgnored private(set) var isMinimized = false
     private(set) var keepsDockExpanded = false
     @ObservationIgnored private var turningPoint: CGFloat?
 
@@ -209,7 +243,8 @@ struct FeedScreen: View {
     var topRequest = 0
     var reloadRequest = 0
     var manualReloadRequest = 0
-    var homeScrolled: Binding<Bool>?
+    var overlayState: HomeOverlayState? = nil
+    var isActiveChannel: (() -> Bool)? = nil
     var resume: Binding<TimelinePosition?> = .constant(nil)
     var onReading: ((Post) -> Void)?
     @State private var profile: ProfileInfo?
@@ -221,6 +256,12 @@ struct FeedScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pager: Pager<Post> { externalPager ?? localPager }
+
+    private func setFeedScrolled(_ scrolled: Bool) {
+        guard let overlayState else { return }
+        if let isActiveChannel, !isActiveChannel() { return }
+        if overlayState.feedScrolled != scrolled { overlayState.feedScrolled = scrolled }
+    }
 
     var body: some View {
         if feed.needsAccount && !client.signedIn { LoginPrompt() }
@@ -234,7 +275,7 @@ struct FeedScreen: View {
                     }
                     .onChange(of: manualReloadRequest) { _, _ in
                         proxy.scrollTo(TimelineAnchor.top, anchor: .top)
-                        homeScrolled?.wrappedValue = false
+                        setFeedScrolled(false)
                     }
                     .onChange(of: resumeJump) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .top); resumeJump = nil }
@@ -272,14 +313,15 @@ struct FeedScreen: View {
 
     @ViewBuilder private var timeline: some View {
         let filters = onReading.map { _ in client.library.timelineFilters }
+        let isVisible: ((Post) -> Bool)? = filters.flatMap { $0.isEmpty ? nil : $0.allows }
         let list = PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
-                         isVisible: filters.map { $0.allows }, pager: pager, reloadRequest: reloadRequest,
+                         isVisible: isVisible, pager: pager, reloadRequest: reloadRequest,
                          manualReloadRequest: manualReloadRequest, fetch: { try await client.timeline(feed, cursor: $0) }) {
-            if let homeScrolled {
+            if overlayState != nil {
                 Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     .listRowSeparator(.hidden).accessibilityHidden(true).id(TimelineAnchor.top)
-                    .onAppear { if #unavailable(iOS 18) { homeScrolled.wrappedValue = false } }
-                    .onDisappear { if #unavailable(iOS 18) { homeScrolled.wrappedValue = true } }
+                    .onAppear { if #unavailable(iOS 18) { setFeedScrolled(false) } }
+                    .onDisappear { if #unavailable(iOS 18) { setFeedScrolled(true) } }
             }
             if case .user(let author) = feed {
                 ProfileHeader(author: author, info: $profile).listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
@@ -288,11 +330,11 @@ struct FeedScreen: View {
         } row: { post in
             PostRow(original: post, timelineActions: onReading != nil, onReading: onReading)
         }.coordinateSpace(.named(TimelineAnchor.viewport)).accessibilityIdentifier("post-list")
-        if #available(iOS 18, *), let homeScrolled {
+        if #available(iOS 18, *), overlayState != nil {
             list.onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 64
+                geometry.contentOffset.y + geometry.contentInsets.top > 36
             } action: { _, scrolled in
-                homeScrolled.wrappedValue = scrolled
+                setFeedScrolled(scrolled)
             }
         } else {
             list
@@ -400,11 +442,16 @@ struct AuthorLine: View {
 }
 
 struct TimestampText: View {
+    private static let minuteAnchor = Date(
+        timeIntervalSinceReferenceDate: (Date.now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60
+    )
     let timestamp: WeiboTime?
     var subtitle = ""
     var body: some View {
         if let timestamp, let date = timestamp.date, Date.now.timeIntervalSince(date) < 86400 {
-            TimelineView(.periodic(from: min(date, .now), by: 60)) { _ in metadata(timestamp.label()) }
+            TimelineView(.periodic(from: Self.minuteAnchor, by: 60)) { context in
+                metadata(timestamp.label(at: context.date))
+            }
         } else { metadata(timestamp?.label() ?? "") }
     }
     @ViewBuilder private func metadata(_ time: String) -> some View {
@@ -480,11 +527,12 @@ struct PhotoTiles: View {
     var body: some View {
         if !pictures.isEmpty {
             let columns = pictures.count == 1 ? 1 : [2, 4].contains(pictures.count) ? 2 : 3
+            let pixels = Int((columns == 1 ? 320 : 150) * scale)
             PostPhotoGrid(columns: columns) {
                 ForEach(pictures.indices, id: \.self) { index in
                     Button { selected = PhotoIndex(id: index) } label: {
-                        Color.clear
-                            .overlay { RemoteImage(url: pictures[index].thumbnail, pixels: Int((columns == 1 ? 320 : 150) * scale)).allowsHitTesting(false) }
+                        RemoteImage(url: pictures[index].thumbnail, pixels: pixels)
+                            .allowsHitTesting(false)
                             .overlay(alignment: .bottomLeading) { if pictures[index].live != nil { Image(systemName: "livephoto").padding(4).background(.thinMaterial, in: Capsule()) } }
                             .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("查看第 \(index + 1) 张图片")
@@ -506,10 +554,20 @@ private struct VideoPreviewCard: View {
     @State private var opening = false
     @State private var error: String?
 
+    private var posterPixels: Int { Int(390 * scale) }
+
+    private var cachedPoster: UIImage? {
+        for url in media.posters {
+            if let image = ImagePipeline.shared.cached(url: url, pixels: posterPixels) { return image }
+        }
+        return nil
+    }
+
     var body: some View {
+        let displayPoster = poster ?? cachedPoster
         Button(action: open) {
             Rectangle().fill(Color(white: 0.16)).aspectRatio(16.0 / 9, contentMode: .fit)
-                    .overlay { if let poster { Image(uiImage: poster).resizable().scaledToFill().clipped() } }
+                    .overlay { if let displayPoster { Image(uiImage: displayPoster).resizable().scaledToFill().clipped() } }
                     .overlay(alignment: .bottomLeading) {
                         if let title = media.title ?? refreshed?.title {
                             Text(title).font(.subheadline.weight(.medium)).lineLimit(2).padding(10)
@@ -519,7 +577,11 @@ private struct VideoPreviewCard: View {
                     .overlay { if opening { ProgressView().tint(.white) } else { Image(systemName: "play.fill").font(.title3).frame(width: 46, height: 46).background(.black.opacity(0.55), in: Circle()) } }
                     .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(opening).accessibilityLabel("播放视频").accessibilityValue(media.title ?? refreshed?.title ?? "")
-        .task(id: media) { await loadPoster() }
+        .background {
+            if displayPoster == nil {
+                Color.clear.task(id: media) { await loadPoster() }
+            }
+        }
         .sheet(item: $playing) { MovieScreen(url: $0.id) }
         .alert("无法播放视频", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("知道了") {} } message: { Text(error ?? "") }
     }
@@ -536,9 +598,10 @@ private struct VideoPreviewCard: View {
     }
 
     private func displayFirstImage(_ urls: [URL]) async -> Bool {
+        let pixels = posterPixels
         for url in urls {
             guard !Task.isCancelled else { return false }
-            if let image = try? await ImagePipeline.shared.image(url, pixels: Int(390 * scale)), !Task.isCancelled { poster = image; return true }
+            if let image = try? await ImagePipeline.shared.image(url, pixels: pixels), !Task.isCancelled { poster = image; return true }
         }
         return false
     }

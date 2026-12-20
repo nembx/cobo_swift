@@ -11,6 +11,7 @@ struct WeiboText: View {
 
     var body: some View {
         if let runs {
+            let missing = missingEmojiURLs(in: runs)
             Group {
                 if let openPost, !runs.contains(where: { $0.link != nil }) {
                     Button(action: openPost) { rendered(runs, linkBody: false).contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -21,12 +22,13 @@ struct WeiboText: View {
                     if let route = Self.route(url, label: runs.first { $0.link == url }?.text ?? "") { navigate(route); return .handled }
                     return .systemAction
                 })
-                .task(id: runs) {
-                    let urls = Set(runs.compactMap(\.emoji))
-                    images = images.filter { urls.contains($0.key) }
-                    for url in urls where images[url] == nil {
-                        guard !Task.isCancelled else { return }
-                        if let image = try? await ImagePipeline.shared.image(url, pixels: 96), !Task.isCancelled { images[url] = image.cgImage }
+                .background {
+                    if !missing.isEmpty {
+                        Color.clear.task(id: missing) {
+                            let loaded = await loadEmojis(missing)
+                            guard !Task.isCancelled, !loaded.isEmpty else { return }
+                            images.merge(loaded) { _, new in new }
+                        }
                     }
                 }
         } else if let openPost {
@@ -36,17 +38,67 @@ struct WeiboText: View {
         } else { Text(text).lineLimit(limit) }
     }
 
-    private func rendered(_ runs: [Markup.Run], linkBody: Bool) -> Text {
-        runs.reduce(Text(verbatim: "")) { result, run in
-            if let url = run.emoji, let image = images[url], run.link == nil {
-                let icon = Image(image, scale: CGFloat(image.height) / emojiSize, label: Text(run.text))
-                return result + Text(icon).baselineOffset(-emojiSize * 0.12)
-            }
-            var part = AttributedString(run.text)
-            if let link = run.link { part.link = link }
-            else if linkBody { part.link = Self.bodyLink; part.foregroundColor = .primary; part.underlineStyle = Text.LineStyle(pattern: .solid, color: .clear) }
-            return result + Text(part)
+    private func emojiImage(for url: URL) -> CGImage? {
+        images[url] ?? ImagePipeline.shared.cached(url: url, pixels: 96)?.cgImage
+    }
+
+    private func missingEmojiURLs(in runs: [Markup.Run]) -> [URL] {
+        var seen = Set<URL>()
+        var missing: [URL] = []
+        for run in runs where run.link == nil {
+            guard let url = run.emoji, seen.insert(url).inserted, emojiImage(for: url) == nil else { continue }
+            missing.append(url)
         }
+        return missing
+    }
+
+    private func loadEmojis(_ urls: [URL]) async -> [URL: CGImage] {
+        await withTaskGroup(of: (URL, CGImage?).self) { group in
+            for url in urls {
+                group.addTask {
+                    let image = try? await ImagePipeline.shared.image(url, pixels: 96)
+                    return (url, image?.cgImage)
+                }
+            }
+            var loaded: [URL: CGImage] = [:]
+            for await (url, cg) in group {
+                if let cg { loaded[url] = cg }
+            }
+            return loaded
+        }
+    }
+
+    private func rendered(_ runs: [Markup.Run], linkBody: Bool) -> Text {
+        var result: Text?
+        var pending = AttributedString()
+
+        func flushPending() {
+            guard !pending.characters.isEmpty else { return }
+            let segment = Text(pending)
+            result = result.map { $0 + segment } ?? segment
+            pending = AttributedString()
+        }
+
+        for run in runs {
+            if let url = run.emoji, run.link == nil, let image = emojiImage(for: url) {
+                flushPending()
+                let icon = Image(image, scale: CGFloat(image.height) / emojiSize, label: Text(run.text))
+                let segment = Text(icon).baselineOffset(-emojiSize * 0.12)
+                result = result.map { $0 + segment } ?? segment
+            } else {
+                var part = AttributedString(run.text)
+                if let link = run.link {
+                    part.link = link
+                } else if linkBody {
+                    part.link = Self.bodyLink
+                    part.foregroundColor = .primary
+                    part.underlineStyle = Text.LineStyle(pattern: .solid, color: .clear)
+                }
+                pending.append(part)
+            }
+        }
+        flushPending()
+        return result ?? Text(verbatim: "")
     }
 
     static func route(_ url: URL, label: String) -> Route? {
