@@ -70,6 +70,7 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     var isVisible: ((Item) -> Bool)?
     var pager: Pager<Item>?
     var reloadRequest = 0
+    var manualReloadRequest = 0
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
@@ -88,6 +89,9 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
         }
         .onChange(of: reloadRequest) {
             Task { await pager.refresh(foreground: true, fetch: fetch) }
+        }
+        .onChange(of: manualReloadRequest) {
+            Task { await pager.refresh(foreground: false, fetch: fetch) }
         }
     }
 }
@@ -112,16 +116,18 @@ struct PagedRows<Item: Identifiable, Row: View>: View {
                     Button("重试") { Task { await pager.load(first: pager.failedFirst, fetch: fetch) } }.buttonStyle(.bordered)
                 }
             }.frame(maxWidth: .infinity).padding(.vertical)
+            .listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas)
         } else if let cursor = pager.cursor {
             if visibleItems.isEmpty && !pager.items.isEmpty {
-                if pager.loading { ProgressView().frame(maxWidth: .infinity) }
-                else { Button("加载更多微博") { Task { await pager.load(first: false, fetch: fetch) } } }
+                if pager.loading { ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas) }
+                else { Button("加载更多微博") { Task { await pager.load(first: false, fetch: fetch) } }.listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas) }
             } else {
                 ProgressView().frame(maxWidth: .infinity).task(id: cursor) { await pager.load(first: false, fetch: fetch) }
+                    .listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas)
             }
         } else if visibleItems.isEmpty {
-            if pager.started { ContentUnavailableView(empty, systemImage: "tray") }
-            else { ProgressView().frame(maxWidth: .infinity) }
+            if pager.started { ContentUnavailableView(empty, systemImage: "tray").listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas) }
+            else { ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas) }
         }
     }
 }

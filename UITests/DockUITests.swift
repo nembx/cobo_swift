@@ -34,6 +34,31 @@ final class DockUITests: XCTestCase {
         XCTAssertFalse(app.buttons["open-post-900"].exists)
     }
 
+    @MainActor func testSwitchingChannelsDoesNotRefreshHomeFeed() throws {
+        let app = try launch(refreshedPage: true)
+        let recommended = app.buttons["推荐"], following = app.buttons["关注"]
+        XCTAssertTrue(app.buttons["open-post-720"].isHittable)
+        following.tap()
+        XCTAssertTrue(app.buttons["登录微博"].waitForExistence(timeout: 4))
+        recommended.tap()
+        XCTAssertTrue(app.buttons["open-post-720"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["open-post-900"].exists)
+    }
+
+    @MainActor func testDoubleTappingFeedTabRefreshesHomeFeed() throws {
+        let app = try launch(refreshedPage: true), feed = app.tabBars.buttons["微博"]
+        XCTAssertTrue(app.buttons["open-post-720"].isHittable)
+        feed.doubleTap()
+        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testDoubleTappingActiveChannelRefreshesHomeFeed() throws {
+        let app = try launch(refreshedPage: true)
+        XCTAssertTrue(app.buttons["open-post-720"].isHittable)
+        app.buttons["推荐"].doubleTap()
+        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testPublishingOpensLoginFromHomeToolbar() throws {
         let app = try launch(readyButton: "home-publish")
         app.buttons["home-publish"].tap()

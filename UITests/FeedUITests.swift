@@ -185,7 +185,7 @@ final class FeedUITests: XCTestCase {
                     let tab = feedTab.frame
                     guard tab.width > 0, tab.width < expandedWidth - 8, scrollToTop.exists else { return false }
                     let button = scrollToTop.frame
-                    return button.minX > tab.maxX && abs(button.midY - tab.midY) <= 4
+                    return button.minX > tab.maxX && abs(button.midY - tab.midY) <= 2
                 }, object: nil)
                 XCTAssertEqual(XCTWaiter.wait(for: [aligned], timeout: 10), .completed,
                                "Feed tab: \(feedTab.frame), back to top: \(scrollToTop.frame)", line: line)

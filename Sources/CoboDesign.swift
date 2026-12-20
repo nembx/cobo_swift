@@ -44,17 +44,46 @@ private struct FloatingSurface<Outline: InsettableShape>: ViewModifier {
     }
 }
 
+private struct ReadingCardSurface: ViewModifier {
+    let outlined: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let outline = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        content
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CoboDesign.surface, in: outline)
+            .overlay {
+                if outlined {
+                    outline.strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+            .shadow(
+                color: colorScheme == .dark ? .clear : Color.black.opacity(0.04),
+                radius: 2,
+                x: 0,
+                y: 1
+            )
+    }
+}
+
 extension View {
     func coboGlass(in outline: some InsettableShape, interactive: Bool = false) -> some View { modifier(FloatingSurface(outline: outline, interactive: interactive)) }
 
+    func coboCardSurface(outlined: Bool = true) -> some View { modifier(ReadingCardSurface(outlined: outlined)) }
+
+    func coboCardRow() -> some View {
+        listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+            .listRowSeparator(.hidden)
+            .listRowBackground(CoboDesign.canvas)
+    }
+
     func coboReadingCard(outlined: Bool = true) -> some View {
-        let outline = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(CoboDesign.surface, in: outline)
-            .overlay {
-                if outlined { outline.strokeBorder(.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
-            }
-            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-            .listRowSeparator(.hidden).listRowBackground(CoboDesign.canvas)
+        coboCardSurface(outlined: outlined).coboCardRow()
     }
 }
