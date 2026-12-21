@@ -620,6 +620,36 @@ final class NativeTests: XCTestCase {
         XCTAssertTrue(childTail.items.isEmpty)
         XCTAssertNil(childTail.next)
 
+        let emptyHot = Post(["id": "empty-hot", "mid": "empty-hot"])!
+        let emptyHotPage = try await api.comments(emptyHot, order: .hot, cursor: nil)
+        XCTAssertTrue(emptyHotPage.items.isEmpty)
+        XCTAssertNil(emptyHotPage.next)
+
+        let emptyNoPeople = Post(["id": "empty-no-people", "mid": "empty-no-people"])!
+        let emptyNoPeoplePage = try await api.comments(emptyNoPeople, order: .hot, cursor: nil)
+        XCTAssertTrue(emptyNoPeoplePage.items.isEmpty)
+        XCTAssertNil(emptyNoPeoplePage.next)
+
+        let emptyWhitespace = Post(["id": "empty-space", "mid": "empty-space"])!
+        let emptyWhitespacePage = try await api.comments(emptyWhitespace, order: .hot, cursor: nil)
+        XCTAssertTrue(emptyWhitespacePage.items.isEmpty)
+        XCTAssertNil(emptyWhitespacePage.next)
+
+        let emptyTime = Post(["id": "empty-time", "mid": "empty-time"])!
+        let emptyTimePage = try await api.comments(emptyTime, order: .time, cursor: nil)
+        XCTAssertTrue(emptyTimePage.items.isEmpty)
+        XCTAssertNil(emptyTimePage.next)
+
+        let emptyChildRoot = Reply(["idstr": "empty-child", "user": ["id": "1"]])!
+        let emptyChildPage = try await api.replies(to: emptyChildRoot, cursor: nil)
+        XCTAssertTrue(emptyChildPage.items.isEmpty)
+        XCTAssertNil(emptyChildPage.next)
+
+        let emptyReposts = Post(["id": "empty-reposts", "mid": "empty-reposts"])!
+        let emptyRepostsPage = try await api.reposts(of: emptyReposts, cursor: nil)
+        XCTAssertTrue(emptyRepostsPage.items.isEmpty)
+        XCTAssertNil(emptyRepostsPage.next)
+
         let firstPageFail = Post(["id": "first-fail", "mid": "first-fail"])!
         do {
             _ = try await api.comments(firstPageFail, order: .hot, cursor: nil)
@@ -671,6 +701,18 @@ private final class CommentPagingContract: URLProtocol {
             json = ["ok": 0]
         case ("/comments/hotFlowChild", "child-end", "100"):
             json = ["ok": 0]
+        case ("/comments/hotflow", "empty-hot", ""):
+            json = ["ok": 0, "msg": "数据获取失败"]
+        case ("/comments/hotflow", "empty-no-people", ""):
+            json = ["ok": 0, "msg": "还没有人评论"]
+        case ("/comments/hotflow", "empty-space", ""):
+            json = ["ok": 0, "msg": "   "]
+        case ("/api/comments/show", "empty-time", "1"):
+            json = ["ok": 0, "msg": "数据获取失败"]
+        case ("/comments/hotFlowChild", "empty-child", "0"):
+            json = ["ok": 0, "msg": "数据获取失败"]
+        case ("/api/statuses/repostTimeline", "empty-reposts", "1"):
+            json = ["ok": 0, "msg": "数据获取失败"]
         case ("/comments/hotflow", "first-fail", ""):
             json = ["ok": 0, "msg": "评论加载失败，请稍后重试。"]
         case ("/comments/hotflow", "auth-end", "600"):

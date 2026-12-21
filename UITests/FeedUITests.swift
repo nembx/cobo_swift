@@ -3,7 +3,7 @@ import UIKit
 
 final class FeedUITests: XCTestCase {
     private enum VideoFixture { case original, quotedWithPhoto, detailOnlyPoster, brokenPoster }
-    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false, failFirstCommentsRequest: Bool = false, storage: UUID? = nil, appearance: String = "system") -> XCUIApplication {
+    @MainActor private func fixtureApp(probe: Bool = false, video: VideoFixture? = nil, rich: Bool = false, livePhoto: Bool = false, galleryCount: Int = 1, distinctRefresh: Bool = false, failFirstCommentsRequest: Bool = false, emptyCommentsFetchFailure: Bool = false, storage: UUID? = nil, appearance: String = "system") -> XCUIApplication {
         let picture = ["url": "https://fixture.invalid/photo.png"]
         let user = ["id": "2", "screen_name": "测试作者"]
         let now = Int(Date.now.timeIntervalSince1970)
@@ -41,6 +41,10 @@ final class FeedUITests: XCTestCase {
         if failFirstCommentsRequest {
             responses["/comments/hotflow#refresh"] = responses["/comments/hotflow"]
             responses["/comments/hotflow"] = Data(#"{"ok":0,"msg":"评论加载失败，请稍后重试。"}"#.utf8)
+        }
+        if emptyCommentsFetchFailure {
+            responses["/comments/hotflow"] = Data(#"{"ok":0,"msg":"数据获取失败"}"#.utf8)
+            responses["/api/comments/show"] = Data(#"{"ok":0,"msg":"数据获取失败"}"#.utf8)
         }
         responses["/ajax/statuses/editHistory"] = Data(#"{"ok":1,"max_page":1,"statuses":[{"text":"修订后的正文"},{"history_type":1,"text":"修改了可见范围"}]}"#.utf8)
         responses["/photo.png"] = UIImage(systemName: "photo.fill")!.pngData()!
@@ -135,6 +139,14 @@ final class FeedUITests: XCTestCase {
         app.navigationBars["微博正文"].buttons.firstMatch.tap()
         post.tap()
         XCTAssertTrue(app.staticTexts["评论正文"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testEmptyCommentsShowEmptyStateInsteadOfFailureOrRetry() {
+        let app = fixtureApp(emptyCommentsFetchFailure: true)
+        app.buttons["open-post-1000"].tap()
+        XCTAssertTrue(app.staticTexts["还没有评论"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["载入失败"].exists)
+        XCTAssertFalse(app.buttons["重试"].exists)
     }
 
     @MainActor func testHomeTabRemainsSelectedWhenScrolling() {

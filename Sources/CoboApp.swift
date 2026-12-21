@@ -67,6 +67,7 @@ struct NavRoot<Root: View>: View {
 struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     let empty: String
     var restore: (() async -> Page<Item>?)? = nil
+    var retryWhenEmpty = true
     var isVisible: ((Item) -> Bool)?
     var pager: Pager<Item>?
     var reloadRequest = 0
@@ -80,7 +81,7 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
         let pager = pager ?? ownedPager
         List {
             header()
-            PagedRows(pager: pager, empty: empty, fetch: fetch, isVisible: isVisible, row: row)
+            PagedRows(pager: pager, empty: empty, fetch: fetch, retryWhenEmpty: retryWhenEmpty, isVisible: isVisible, row: row)
         }.listStyle(.plain).scrollContentBackground(.hidden).background(CoboDesign.canvas)
         .refreshable { await pager.refresh(fetch: fetch) }
         .task {

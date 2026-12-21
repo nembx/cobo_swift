@@ -6,23 +6,23 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '1.8.12'
+    MARKETING_VERSION: '2.0.0'
     CURRENT_PROJECT_VERSION: 1
     GENERATE_INFOPLIST_FILE: YES
 targets:
   CoboNative:
     type: application
     platform: iOS
-    productName: cobo_swift
+    productName: Vei
     sources:
       - Sources
       - Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cobo.app.native
-        PRODUCT_NAME: cobo_swift
+        PRODUCT_NAME: Vei
         PRODUCT_MODULE_NAME: CoboNative
-        INFOPLIST_KEY_CFBundleDisplayName: cobo_swift
+        INFOPLIST_KEY_CFBundleDisplayName: Vei
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

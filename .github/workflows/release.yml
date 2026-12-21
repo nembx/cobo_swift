@@ -64,8 +64,8 @@ jobs:
         with:
           name: ios-release
           path: |
-            dist/cobo_swift-unsigned.ipa
-            dist/cobo_swift.dSYM.zip
+            dist/Vei-unsigned.ipa
+            dist/Vei.dSYM.zip
             dist/SHA256SUMS
             dist/RELEASE_NOTES.md
           if-no-files-found: error
@@ -109,5 +109,5 @@ jobs:
           else
             gh release create "$tag" --target "$GITHUB_SHA" --draft --title "$tag" --notes-file RELEASE_NOTES.md
           fi
-          gh release upload "$tag" cobo_swift-unsigned.ipa cobo_swift.dSYM.zip SHA256SUMS --clobber
+          gh release upload "$tag" Vei-unsigned.ipa Vei.dSYM.zip SHA256SUMS --clobber
           gh release edit "$tag" --draft=false

@@ -102,7 +102,7 @@ struct CommentThread: View {
     @State private var refresh = UUID()
 
     var body: some View {
-        PagedList(empty: "暂无楼中楼回复", fetch: { cursor in
+        PagedList(empty: "暂无楼中楼回复", retryWhenEmpty: false, fetch: { cursor in
             let page = try await client.api.replies(to: root, cursor: cursor)
             return Page(items: (cursor == nil ? posted : []) + page.items, next: page.next)
         }) {

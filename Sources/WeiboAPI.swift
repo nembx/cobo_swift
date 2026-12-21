@@ -155,7 +155,12 @@ actor WeiboAPI {
 
     private static func isNoContentMessage(_ reason: String) -> Bool {
         guard !reason.contains("登录"), !reason.contains("验证") else { return false }
-        return ["还没有内容", "还没有收到", "还没有评论", "还没有转发", "暂无", "没有更多", "已无更多", "没有内容", "没有数据"].contains { reason.contains($0) }
+        return [
+            "还没有内容", "还没有收到", "还没有评论", "还没有转发", "还没有回复",
+            "还没有人", "暂无", "没有更多", "已无更多",
+            "没有内容", "没有数据", "没有评论", "没有转发", "没有回复",
+            "内容为空", "数据为空", "评论为空", "列表为空"
+        ].contains { reason.contains($0) }
     }
 
     private func request(_ path: String, query: [String: String] = [:], token: String? = nil, body: Data? = nil, contentType: String? = nil, desktop: Bool = false, revalidate: Bool = false, allowSilentEmpty: Bool = false) async throws -> JSONObject {
@@ -191,7 +196,8 @@ actor WeiboAPI {
         guard let json = try? JSONSerialization.jsonObject(with: bytes) as? JSONObject else { throw ServiceError.invalid }
         if json.string("ok") == "-100" { throw ServiceError.signIn }
         if let ok = json["ok"], String(describing: ok) != "1" {
-            let rawReason = json.string("msg").nonempty ?? json.string("message").nonempty
+            let rawReason = json.string("msg").trimmingCharacters(in: .whitespacesAndNewlines).nonempty
+                ?? json.string("message").trimmingCharacters(in: .whitespacesAndNewlines).nonempty
             if body == nil {
                 if let rawReason, Self.isNoContentMessage(rawReason) {
                     return desktop ? ["statuses": [JSONObject]()] : ["data": JSONObject()]
@@ -305,7 +311,7 @@ actor WeiboAPI {
         guard let fresh = Post(data) else { throw ServiceError.invalid }; rememberMedia(fresh); return fresh
     }
 
-    private static func isEndOfCommentsError(_ reason: String) -> Bool {
+    private static func isEmptyCommentsError(_ reason: String) -> Bool {
         guard !reason.hasPrefix("微博返回 HTTP "), !reason.contains("登录"), !reason.contains("验证") else { return false }
         return isNoContentMessage(reason) || reason.contains("数据获取失败") || reason.contains("不存在")
     }
@@ -329,7 +335,7 @@ actor WeiboAPI {
         let data: JSONObject
         do {
             data = try await request(path, query: params, allowSilentEmpty: true).object("data")
-        } catch ServiceError.rejected(let reason) where cursor != nil && Self.isEndOfCommentsError(reason) {
+        } catch ServiceError.rejected(let reason) where Self.isEmptyCommentsError(reason) {
             return Page(items: [], next: nil)
         }
         let items = data.objects("data").compactMap(Reply.init), page = Int(cursor ?? "1") ?? 1
@@ -361,7 +367,7 @@ actor WeiboAPI {
         let json: JSONObject
         do {
             json = try await request("comments/hotFlowChild", query: ["cid": root.id, "max_id": parts.first ?? "0", "max_id_type": parts.last ?? "0"], allowSilentEmpty: true)
-        } catch ServiceError.rejected(let reason) where cursor != nil && Self.isEndOfCommentsError(reason) {
+        } catch ServiceError.rejected(let reason) where Self.isEmptyCommentsError(reason) {
             return Page(items: [], next: nil)
         }
         let items = json.objects("data").compactMap(Reply.init)
@@ -378,7 +384,7 @@ actor WeiboAPI {
         let data: JSONObject
         do {
             data = try await request("api/statuses/repostTimeline", query: ["id": post.id, "page": String(page)], allowSilentEmpty: true).object("data")
-        } catch ServiceError.rejected(let reason) where cursor != nil && Self.isEndOfCommentsError(reason) {
+        } catch ServiceError.rejected(let reason) where Self.isEmptyCommentsError(reason) {
             return Page(items: [], next: nil)
         }
         let items = data.objects("data").compactMap(Post.init)

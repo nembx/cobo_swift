@@ -6,7 +6,7 @@ expected_build="${1:?Usage: bash scripts/release-notes.sh BUILD_NUMBER [PREVIOUS
 previous="${2:-}"
 plist="$(mktemp)"
 trap 'rm -f "$plist"' EXIT
-unzip -p dist/cobo_swift-unsigned.ipa Payload/cobo_swift.app/Info.plist > "$plist"
+unzip -p dist/Vei-unsigned.ipa Payload/Vei.app/Info.plist > "$plist"
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist")
 build=$(plutil -extract CFBundleVersion raw -o - "$plist")
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" == "$expected_build" ]]; then
