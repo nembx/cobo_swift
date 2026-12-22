@@ -63,7 +63,6 @@ struct DockSettings: View {
 }
 
 struct CoboTabShell: View {
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage("dock.order") private var order = DockItem.defaultOrder
     @AppStorage("dock.shortcut") private var shortcut = ""
@@ -73,9 +72,7 @@ struct CoboTabShell: View {
     @State private var profilePath: [Route] = []
     @State private var discoverPath: [Route] = []
     @State private var savedPath: [Route] = []
-    @State private var foregroundReload = 0
     @State private var manualRefresh = 0
-    @State private var needsForegroundRefresh = false
     @State private var dockScroll = HomeDockScroll()
     @State private var overlayState = HomeOverlayState()
     @State private var topRequest = 0
@@ -119,16 +116,14 @@ struct CoboTabShell: View {
                     )
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .background { needsForegroundRefresh = true }
-                if phase == .active { refreshVisibleHome() }
-            }
             .onChange(of: isHomeFeed) {
                 if !isHomeFeed {
                     dockScroll = HomeDockScroll()
                     feedTapDeadline = nil
+                    if overlayState.barMetrics.isMinimized {
+                        overlayState.barMetrics.isMinimized = false
+                    }
                 }
-                refreshVisibleHome()
             }
             .onChange(of: selection) { _, newSelection in
                 if newSelection != .feed { feedTapDeadline = nil }
@@ -147,12 +142,6 @@ struct CoboTabShell: View {
         } else {
             feedTapDeadline = now.advanced(by: .milliseconds(550))
         }
-    }
-
-    private func refreshVisibleHome() {
-        guard scenePhase == .active, isHomeFeed, needsForegroundRefresh else { return }
-        needsForegroundRefresh = false
-        foregroundReload += 1
     }
 
     @ViewBuilder private var tabs: some View {
@@ -182,7 +171,7 @@ struct CoboTabShell: View {
         case .messages: NavRoot(path: $messagesPath) { InboxScreen() }
         case .feed:
             NavRoot(path: $feedPath) {
-                HomeScreen(foregroundReload: foregroundReload, manualRefresh: manualRefresh,
+                HomeScreen(manualRefresh: manualRefresh,
                            dockScroll: dockScroll, dockMinimizes: dockMinimizes,
                            overlayState: overlayState, topRequest: $topRequest)
             }
@@ -258,9 +247,13 @@ private struct TabBarBridge: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: ProbeController, context: Context) {
+        let homeFeedChanged = context.coordinator.parent.isHomeFeed != isHomeFeed
         context.coordinator.parent = self
         context.coordinator.attachIfNeeded(from: uiViewController)
-        context.coordinator.scheduleRefresh()
+        if !isHomeFeed {
+            context.coordinator.resetTracking()
+        }
+        context.coordinator.scheduleRefresh(resyncSubviews: homeFeedChanged)
     }
 
     static func dismantleUIViewController(_ uiViewController: ProbeController, coordinator: Coordinator) {
@@ -324,8 +317,37 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                     },
                     found.layer.observe(\.bounds, options: [.new]) { [weak self] _, _ in
                         self?.scheduleRefresh()
+                    },
+                    found.layer.observe(\.position, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh()
+                    },
+                    found.layer.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh(resyncSubviews: true)
+                    },
+                    found.layer.observe(\.opacity, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh()
+                    },
+                    found.layer.observe(\.transform, options: [.new]) { [weak self] _, _ in
+                        self?.scheduleRefresh()
                     }
                 ]
+                if let container = found.superview, !(container is UIWindow) {
+                    let layer = container.layer
+                    barObservations.append(contentsOf: [
+                        layer.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                            self?.scheduleRefresh(resyncSubviews: true)
+                        },
+                        layer.observe(\.opacity, options: [.new]) { [weak self] _, _ in
+                            self?.scheduleRefresh()
+                        },
+                        layer.observe(\.position, options: [.new]) { [weak self] _, _ in
+                            self?.scheduleRefresh()
+                        },
+                        layer.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                            self?.scheduleRefresh()
+                        }
+                    ])
+                }
                 observePlatterSubviews(of: found)
                 scheduleRefresh()
             }
@@ -346,7 +368,7 @@ private struct TabBarBridge: UIViewControllerRepresentable {
         private func observePlatterSubviews(of tabBar: UITabBar) {
             subviewObservations.forEach { $0.invalidate() }
             subviewObservations.removeAll()
-            let targets = tabBar.subviews.count == 1 ? (tabBar.subviews + tabBar.subviews[0].subviews) : tabBar.subviews
+            let targets = tabBar.subviews.flatMap { [$0] + $0.subviews }
             for child in targets {
                 let layer = child.layer
                 subviewObservations.append(layer.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
@@ -361,7 +383,7 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                 subviewObservations.append(layer.observe(\.position, options: [.new]) { [weak self] _, _ in
                     self?.scheduleRefresh()
                 })
-                if tabBar.subviews.count == 1 && child.superview === tabBar {
+                if child.superview === tabBar {
                     subviewObservations.append(layer.observe(\.sublayers, options: [.new]) { [weak self] _, _ in
                         self?.scheduleRefresh(resyncSubviews: true)
                     })
@@ -441,10 +463,53 @@ private struct TabBarBridge: UIViewControllerRepresentable {
             )
         }
 
+        func resetTracking() {
+            steadyState = .expanded
+            lastMetrics.isMinimized = false
+        }
+
+        private func clearMinimizedState() {
+            steadyState = .expanded
+            let metrics = TabBarOverlayMetrics(
+                midY: lastMetrics.midY,
+                diameter: lastMetrics.diameter,
+                trailingInset: lastMetrics.trailingInset,
+                isMinimized: false
+            )
+            publish(metrics)
+        }
+
+        private func publish(_ metrics: TabBarOverlayMetrics) {
+            lastMetrics = metrics
+            let state = parent.overlayState
+            MainActor.assumeIsolated {
+                if state.barMetrics != metrics { state.barMetrics = metrics }
+            }
+        }
+
+        private func isEffectivelyVisible(_ view: UIView, in window: UIWindow) -> Bool {
+            var current: UIView? = view
+            while let node = current {
+                if node.isHidden || node.alpha <= 0.01 { return false }
+                if node === window { return true }
+                current = node.superview
+            }
+            return false
+        }
+
         func refreshMetrics() {
-            guard let tabBar, let window = tabBar.window, !tabBar.isHidden, tabBar.alpha > 0.01 else { return }
+            guard parent.isHomeFeed,
+                  let tabBar,
+                  let window = tabBar.window,
+                  isEffectivelyVisible(tabBar, in: window) else {
+                clearMinimizedState()
+                return
+            }
             let barRect = tabBar.convert(tabBar.bounds, to: window)
-            guard barRect.width > 0, barRect.height > 0 else { return }
+            guard barRect.width > 0, barRect.height > 0, barRect.intersects(window.bounds) else {
+                clearMinimizedState()
+                return
+            }
 
             let platters = visiblePlatters(in: tabBar, window: window)
             let isMinimized: Bool
@@ -473,12 +538,12 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                 if let pillRect = platters.compact {
                     visualDiameter = min(max(min(pillRect.width, pillRect.height), 44), 50)
                     midY = pillRect.midY
-                    trailingInset = max(16, min(pillRect.minX, 36))
+                    trailingInset = max(16, min(pillRect.minX - barRect.minX, 36))
                 } else {
                     let contentRect = visibleContentBounds(in: tabBar, window: window)
                     visualDiameter = 49
                     midY = contentRect.isNull ? barRect.midY : contentRect.midY
-                    trailingInset = contentRect.isNull ? 24 : max(16, min(contentRect.midX - visualDiameter / 2, 36))
+                    trailingInset = contentRect.isNull ? 24 : max(16, min(contentRect.midX - barRect.minX - visualDiameter / 2, 36))
                 }
                 metrics = TabBarOverlayMetrics(
                     midY: midY.rounded(),
@@ -495,18 +560,13 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                 )
             }
 
-            if metrics != lastMetrics {
-                lastMetrics = metrics
-                let state = parent.overlayState
-                MainActor.assumeIsolated {
-                    if state.barMetrics != metrics { state.barMetrics = metrics }
-                }
-            }
+            publish(metrics)
         }
 
         private func visiblePlatters(in tabBar: UITabBar, window: UIWindow) -> (compact: CGRect?, expanded: CGRect?) {
             let screenWidth = window.bounds.width
             let minMidY = window.bounds.height * 0.7
+            let barRect = tabBar.convert(tabBar.bounds, to: window)
             var compact: CGRect?
             var expanded: CGRect?
 
@@ -517,7 +577,8 @@ private struct TabBarBridge: UIViewControllerRepresentable {
                     guard rect.width >= 40, rect.width < screenWidth - 8,
                           rect.height >= 40, rect.height <= 74,
                           rect.midY > minMidY else { continue }
-                    if rect.width <= 90, rect.minX < screenWidth * 0.35 {
+                    let relativeMinX = rect.minX - barRect.minX
+                    if rect.width <= 90, relativeMinX >= 0, relativeMinX < screenWidth * 0.35 {
                         if let existing = compact {
                             if rect.width * rect.height < existing.width * existing.height { compact = rect }
                         } else {

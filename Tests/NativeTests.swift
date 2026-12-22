@@ -240,20 +240,16 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.id), ["2"]); XCTAssertNil(model.cursor); XCTAssertFalse(model.loading)
     }
 
-    @MainActor func testForegroundRefreshKeepsPostsOnFailureAndManualRefreshBypassesThrottle() async {
+    @MainActor func testRefreshKeepsPostsOnFailureAndClearsErrorOnRetry() async {
         let model = Pager<Post>(), old = Post(["id": "old"])!, fresh = Post(["id": "fresh"])!
         await model.refresh { _ in Page(items: [old], next: "old-cursor") }
-        await model.refresh(foreground: true) { cursor in
+        await model.refresh { cursor in
             XCTAssertNil(cursor)
             XCTAssertEqual(model.items.map(\.id), ["old"])
             throw URLError(.notConnectedToInternet)
         }
         XCTAssertNotNil(model.error)
         XCTAssertEqual(model.cursor, "old-cursor")
-        await model.refresh(foreground: true) { _ in
-            XCTFail("Repeated foreground refresh should be throttled")
-            return Page(items: [], next: nil)
-        }
         await model.refresh { _ in Page(items: [fresh], next: nil) }
         XCTAssertEqual(model.items.map(\.id), ["fresh"])
         XCTAssertNil(model.error)
@@ -293,8 +289,8 @@ final class NativeTests: XCTestCase {
         var pending: CheckedContinuation<Page<Post>, Never>?
         let running = Task { await model.refresh { _ in await withCheckedContinuation { pending = $0 } } }
         while pending == nil { await Task.yield() }
-        await model.refresh(foreground: true) { _ in
-            XCTFail("Foreground refresh should reuse the in-progress first page")
+        await model.refresh { _ in
+            XCTFail("Overlapping refresh should reuse the in-progress first page")
             return Page(items: [], next: nil)
         }
         pending?.resume(returning: Page(items: [Post(["id": "fresh"])!], next: nil))

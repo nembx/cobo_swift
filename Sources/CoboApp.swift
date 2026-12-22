@@ -70,7 +70,6 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
     var retryWhenEmpty = true
     var isVisible: ((Item) -> Bool)?
     var pager: Pager<Item>?
-    var reloadRequest = 0
     var manualReloadRequest = 0
     let fetch: (String?) async throws -> Page<Item>
     @ViewBuilder let header: () -> Header
@@ -88,11 +87,8 @@ struct PagedList<Item: Identifiable, Header: View, Row: View>: View {
             guard !pager.started else { return }
             await pager.refresh(restore: restore, fetch: fetch)
         }
-        .onChange(of: reloadRequest) {
-            Task { await pager.refresh(foreground: true, fetch: fetch) }
-        }
         .onChange(of: manualReloadRequest) {
-            Task { await pager.refresh(foreground: false, fetch: fetch) }
+            Task { await pager.refresh(fetch: fetch) }
         }
     }
 }

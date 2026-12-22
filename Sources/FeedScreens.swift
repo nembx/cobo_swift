@@ -44,7 +44,6 @@ struct HomeScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var feed = Feed.recommended
     @State private var compose = false
-    let foregroundReload: Int
     let manualRefresh: Int
     let dockScroll: HomeDockScroll
     let dockMinimizes: Bool
@@ -52,8 +51,6 @@ struct HomeScreen: View {
     @Binding var topRequest: Int
     @State private var recommendedPager = Pager<Post>()
     @State private var followingPager = Pager<Post>()
-    @State private var recommendedForegroundReload = 0
-    @State private var followingForegroundReload = 0
     @State private var recommendedManualReload = 0
     @State private var followingManualReload = 0
     @State private var offeredPosition: TimelinePosition?
@@ -61,25 +58,19 @@ struct HomeScreen: View {
     @State private var loadedPosition = false
     @State private var readingTracker = TimelineReadingTracker()
 
-    private func reloadActiveChannel(manual: Bool) {
-        if manual {
-            if feed == .recommended { recommendedManualReload += 1 } else { followingManualReload += 1 }
-        } else {
-            if feed == .recommended { recommendedForegroundReload += 1 } else { followingForegroundReload += 1 }
-        }
+    private func reloadActiveChannel() {
+        if feed == .recommended { recommendedManualReload += 1 } else { followingManualReload += 1 }
     }
 
     var body: some View {
         let channel = feed
         let channelPager = channel == .recommended ? recommendedPager : followingPager
-        let channelForegroundReload = channel == .recommended ? recommendedForegroundReload : followingForegroundReload
         let channelManualReload = channel == .recommended ? recommendedManualReload : followingManualReload
         let tracker = readingTracker
         let timeline = FeedScreen(
             feed: channel,
             externalPager: channelPager,
             topRequest: topRequest,
-            reloadRequest: channelForegroundReload,
             manualReloadRequest: channelManualReload,
             overlayState: overlayState,
             isActiveChannel: { tracker.activeChannel == channel },
@@ -116,11 +107,8 @@ struct HomeScreen: View {
             loadedPosition = true
             offeredPosition = client.lastTimelinePosition()
         }
-        .onChange(of: foregroundReload) { _, _ in
-            reloadActiveChannel(manual: false)
-        }
         .onChange(of: manualRefresh) { _, _ in
-            reloadActiveChannel(manual: true)
+            reloadActiveChannel()
         }
         .onChange(of: feed) {
             readingTracker.reset(for: feed)
@@ -175,7 +163,7 @@ struct HomeScreen: View {
                     let tapped: Feed = value.location.x < 96 ? .recommended : .following
                     guard tapped == feed else { return }
                     if let lastSwitch = readingTracker.lastChannelSwitch, lastSwitch.duration(to: .now) < .milliseconds(400) { return }
-                    reloadActiveChannel(manual: true)
+                    reloadActiveChannel()
                 })
         }
     }
@@ -241,7 +229,6 @@ struct FeedScreen: View {
     let feed: Feed
     var externalPager: Pager<Post>? = nil
     var topRequest = 0
-    var reloadRequest = 0
     var manualReloadRequest = 0
     var overlayState: HomeOverlayState? = nil
     var isActiveChannel: (() -> Bool)? = nil
@@ -315,7 +302,7 @@ struct FeedScreen: View {
         let filters = onReading.map { _ in client.library.timelineFilters }
         let isVisible: ((Post) -> Bool)? = filters.flatMap { $0.isEmpty ? nil : $0.allows }
         let list = PagedList(empty: "没有找到微博", restore: { await client.cachedFeed(feed) },
-                         isVisible: isVisible, pager: pager, reloadRequest: reloadRequest,
+                         isVisible: isVisible, pager: pager,
                          manualReloadRequest: manualReloadRequest, fetch: { try await client.timeline(feed, cursor: $0) }) {
             if overlayState != nil {
                 Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)

@@ -15,16 +15,10 @@ final class Pager<Item: Identifiable> {
     @ObservationIgnored private var visited: Set<String> = []
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadingFirst = false
-    @ObservationIgnored private var lastForegroundRefresh: ContinuousClock.Instant?
     typealias Fetch = (String?) async throws -> Page<Item>
 
-    func refresh(foreground: Bool = false, restore: (() async -> Page<Item>?)? = nil, fetch: Fetch) async {
+    func refresh(restore: (() async -> Page<Item>?)? = nil, fetch: Fetch) async {
         guard !loadingFirst else { return }
-        if foreground {
-            let now = ContinuousClock.now
-            if let lastForegroundRefresh, lastForegroundRefresh.duration(to: now) < .seconds(15) { return }
-            lastForegroundRefresh = now
-        }
         await load(first: true, restore: restore, fetch: fetch)
     }
 

@@ -229,6 +229,51 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(scrollToTop.waitForNonExistence(timeout: 5))
     }
 
+    @MainActor func testReturningFromPostDetailHidesScrollToTopWhenDockExpands() throws {
+        let app = fixtureApp(), firstPost = app.buttons["open-post-1000"]
+        let timeline = app.collectionViews["post-list"], feedTab = app.tabBars.buttons["微博"]
+        let scrollToTop = app.buttons["scroll-to-top"]
+        let collapsible = if #available(iOS 26, *) { UIDevice.current.userInterfaceIdiom == .phone } else { false }
+        guard collapsible else { return }
+        let expandedWidth = feedTab.frame.width
+        timeline.swipeUp(velocity: .fast)
+        let firstPostHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: firstPost)
+        XCTAssertEqual(XCTWaiter.wait(for: [firstPostHidden], timeout: 5), .completed)
+        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let tab = feedTab.frame
+            return tab.width > 0 && tab.width < expandedWidth - 8 && scrollToTop.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 10), .completed,
+                       "Feed tab: \(feedTab.frame), back to top: \(scrollToTop.frame)")
+
+        let visiblePost = try XCTUnwrap(
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'open-post-'"))
+                .allElementsBoundByIndex.first(where: \.isHittable)
+        )
+        visiblePost.tap()
+        let detailBar = app.navigationBars["微博正文"]
+        XCTAssertTrue(detailBar.waitForExistence(timeout: 5))
+        detailBar.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["微博"].waitForExistence(timeout: 5))
+
+        let expandedAfterReturn = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let tab = feedTab.frame
+            return abs(tab.width - expandedWidth) < 4 && !scrollToTop.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [expandedAfterReturn], timeout: 5), .completed,
+                       "Feed tab: \(feedTab.frame), expandedWidth: \(expandedWidth), scrollToTop exists: \(scrollToTop.exists), frame: \(scrollToTop.frame)")
+
+        timeline.swipeUp(velocity: .fast)
+        let recollapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let tab = feedTab.frame
+            guard tab.width > 0, tab.width < expandedWidth - 8, scrollToTop.exists else { return false }
+            let button = scrollToTop.frame
+            return button.minX > tab.maxX && abs(button.midY - tab.midY) <= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [recollapsed], timeout: 10), .completed,
+                       "Feed tab: \(feedTab.frame), back to top: \(scrollToTop.frame)")
+    }
+
     @MainActor func testPullToRefreshReloadsFeed() {
         let app = fixtureApp(distinctRefresh: true)
         let timeline = app.collectionViews["post-list"]
@@ -238,21 +283,23 @@ final class FeedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
     }
 
-    @MainActor func testReturningFromBackgroundRefreshesHomeFeed() {
+    @MainActor func testReturningFromBackgroundDoesNotRefreshHomeFeed() {
         let app = fixtureApp(distinctRefresh: true)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["open-post-900"].waitForExistence(timeout: 2))
     }
 
-    @MainActor func testReturningFromBackgroundDefersRefreshUntilHomeIsVisible() {
+    @MainActor func testReturningFromBackgroundOnAnotherTabDoesNotRefreshHomeFeed() {
         let app = fixtureApp(distinctRefresh: true)
         app.tabBars.buttons["我"].tap()
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(app.tabBars.buttons["我"].isSelected)
         app.tabBars.buttons["微博"].tap()
-        XCTAssertTrue(app.buttons["open-post-900"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["open-post-1000"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["open-post-900"].waitForExistence(timeout: 2))
     }
 
     @MainActor func testColdLaunchCanResumeScrollingFromSavedPost() {
